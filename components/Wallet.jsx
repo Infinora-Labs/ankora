@@ -38,6 +38,7 @@ export default function Wallet() {
     const w = W;
     if (w && w.cancelled(e)) setMsg({ kind: "err", text: t("cancelled") });
     else if (e && e.code === "no_wallet") setMsg({ kind: "err", text: t("no_wallet") });
+    else if (/credential manager|NotSupportedError|InvalidStateError|UnknownError/i.test(((e && e.name) || "") + " " + String((e && e.message) || e))) setMsg({ kind: "err", text: t("pk_setup") });
     else if (/Failed to fetch|NetworkError|Load failed|timeout/i.test(String((e && e.message) || e))) setMsg({ kind: "err", text: t("net_err") });
     else setMsg({ kind: "err", text: t("error") + ": " + String((e && e.message) || e).slice(0, 200) });
   }, [t]);
