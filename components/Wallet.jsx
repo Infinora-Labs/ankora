@@ -2,10 +2,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { tr } from "../lib/i18n.js";
 import { EXPLORER } from "../lib/config.js";
+import Security from "./Security.jsx";
 
 /* the wallet code (Stellar SDK + smart-account-kit) loads only in the browser */
 let W = null;
-const loadW = () => (W ? Promise.resolve(W) : import("../lib/kit.js").then((m) => (W = m)));
+const loadW = () => {
+  if (W) return Promise.resolve(W);
+  /* dev-only test hook (never in a production build) */
+  if (process.env.NODE_ENV !== "production" && typeof window !== "undefined" && window.__ankoraMock) return Promise.resolve((W = window.__ankoraMock));
+  return import("../lib/kit.js").then((m) => (W = m));
+};
 
 export default function Wallet() {
   const [lang, setLang] = useState("hi");
@@ -81,6 +87,11 @@ export default function Wallet() {
   };
   const onLogout = () => run("", async () => { const w = await loadW(); await w.logout(); setCid(null); setBal(null); });
   const copy = async () => { try { await navigator.clipboard.writeText(cid); setMsg({ kind: "ok", text: t("copied") }); } catch {} };
+  const share = async () => {
+    const text = `${t("share_text")}\n${cid}`;
+    try { if (navigator.share) { await navigator.share({ title: "Ankora", text }); return; } } catch { return; }
+    try { await navigator.clipboard.writeText(text); setMsg({ kind: "ok", text: t("copied") }); } catch {}
+  };
 
   return (
     <main className="wrap" lang={lang}>
@@ -107,7 +118,8 @@ export default function Wallet() {
             <b>{t("my_wallet")}</b>
             <div className="row"><span className="muted">{t("address")}</span>
               <code className="addr" data-testid="cid">{cid}</code>
-              <button className="link" onClick={copy}>{t("copy")}</button></div>
+              <button className="link" onClick={copy}>{t("copy")}</button>
+              <button className="link" onClick={share}>{t("share")}</button></div>
             <div className="bal"><span className="muted">{t("balance")}</span>
               <span className="n">{bal == null ? "—" : bal.toLocaleString(undefined, { maximumFractionDigits: 7 })} XLM</span>
               <button className="link" onClick={() => refresh()}>{t("refresh")}</button></div>
@@ -122,6 +134,7 @@ export default function Wallet() {
             <input id="amt" value={amt} inputMode="decimal" onChange={(e) => setAmt(e.target.value)} />
             <button className="btn pri" disabled={!!busy} type="submit">{busy === "sending" ? t("sending") : t("send")}</button>
           </form>
+          <Security t={t} cid={cid} busy={busy} run={run} loadW={loadW} msg={msg} setMsg={setMsg} />
           <button className="btn flat" disabled={!!busy} onClick={onLogout}>{t("logout")}</button>
         </>
       )}

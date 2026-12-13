@@ -24,6 +24,13 @@ Ankora, Infinora Labs का "Mother App" है। पहला हिस्स
 5. हर लेन-देन का stellar.expert लिंक।
 6. हिंदी / English।
 
+### v0.2 — सुरक्षा (13 Dec 2026)
+7. **चाबियाँ दिखना:** wallet पर कितनी passkey और कितनी backup चाबी लगी हैं। सिर्फ़ एक चाबी हो तो चेतावनी।
+8. **दूसरी passkey जोड़ना:** दूसरा फ़ोन, कंप्यूटर या security key, ताकि एक device खो जाए तो wallet बंद न हो।
+9. **Recovery Kit:** ब्राउज़र में एक backup Stellar चाबी बनती है, एक बार दिखती है, प्रिंट/PDF होती है, और मालिक के आख़िरी 6 अक्षर लिखने के बाद ही wallet पर (Delegated signer) जुड़ती है। गुप्त चाबी कहीं सेव या भेजी नहीं जाती।
+10. **विरासत पत्र:** उसी प्रिंट में परिवार के लिए हाथ से भरने वाला हिस्सा (मालिक, वारिस, काग़ज़ कहाँ है) और आसान निर्देश।
+11. **पता शेयर करें** बटन।
+
 ### Vercel पर चलाना (मालिक के लिए)
 1. Vercel → **Add New → Project** → GitHub से `Infinora-Labs/ankora` चुनें → **Deploy**। (Framework अपने-आप Next.js पकड़ेगा।)
 2. कोई env ज़रूरी नहीं। testnet relayer की मुफ़्त key सर्वर अपने-आप ले लेता है।
@@ -35,7 +42,7 @@ Ankora, Infinora Labs का "Mother App" है। पहला हिस्स
 ### नियम
 - कोई secret (relayer key, seed) कभी GitHub/चैट में नहीं — सिर्फ़ Vercel env।
 - INP अभी सिर्फ़ points हैं; कोई दाम/मुनाफ़े का वादा नहीं।
-- Mainnet से पहले: audit, relayer की पूरी जाँच (wallet/token allowlist, fee सीमा), Recovery Kit।
+- Mainnet से पहले: audit, relayer की पूरी जाँच (wallet/token allowlist, fee सीमा), "Recovery Kit से वापसी" ऐप के अंदर।
 
 ### आगे (Roadmap)
 देखें [`docs/ROADMAP.md`](docs/ROADMAP.md): Recovery Kit (लिखित backup चाबी), Guardians, वारिस (nominee), Infinora Connect SDK, INP, साथी ऐप।
@@ -55,6 +62,12 @@ Ankora is the Infinora Labs "mother app". Part one is a wallet that is created a
   deploying the Ankora smart-account WASM (`c514d35e…`) or invoking a contract.
   Uses `CHANNELS_API_KEY` if set, otherwise a free testnet key from `/gen`.
 
+### v0.2 security
+- Key list of the default context rule (passkeys vs. delegated backup keys).
+- Add a second passkey (`kit.signers.addPasskey` + `signAndSubmitAdmin`).
+- Recovery Kit: a backup Stellar keypair made in the browser, shown once, printable with a family "heritage letter"; the owner types the last 6 characters, then it is added as a Delegated signer (`kit.signers.addDelegated`). On testnet the key's account is created with Friendbot first. The secret is never stored or sent.
+- In-app "restore from Recovery Kit" is the next step (v0.3).
+
 ### Testnet contracts
 | What | Id |
 |---|---|
@@ -68,7 +81,7 @@ Source: [stellar/smart-account-kit](https://github.com/stellar/smart-account-kit
 ```bash
 npm install
 npm run dev      # http://localhost:3000 (passkeys work on localhost)
-npm test         # relay unit tests
+npm test         # relay + recovery unit tests
 npm run build
 ```
 
