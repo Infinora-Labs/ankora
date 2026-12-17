@@ -30,6 +30,13 @@ Updated: 13 Dec 2026 · Owner: Ranjeet Nishad (Pi @RK33), Infinora Labs
 - [ ] INP as shared points record across apps (no price promise)
 - [ ] Gita: transparent donations (Stellar Disbursement Platform)
 
+## Plan of 18 Dec 2026 (see `docs/PLAN.md`)
+- [x] Mobile (Flutter) v0.1 wallet + v0.2 recovery in `stellar-build-ankora/app` — CI APK build passes
+- [ ] v0.3: recovery password (Argon2id-encrypted backup), daily spending limit, PIN key for phones without passkeys
+- [ ] v0.4: guardians (2-of-3), nominee with inactivity + 30-day cancellable wait (own Soroban contract + audit)
+- [ ] Repos: `labs-apps` (private), `ankora-connect` + `ankora-registry` (public) — see `docs/ECOSYSTEM.md`
+- [ ] Infinora Labs login: "Continue with Ankora" + unique username; secret key only inside Ankora
+
 ## Grants (owner)
 - [ ] SCF Interest Form (communityfund.stellar.org) — English draft in Infinora `roadmap/STELLAR.md`
 - [ ] Join Stellar India chapter / Stellar Dev Discord

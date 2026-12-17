@@ -93,7 +93,7 @@ lib/relay.js                       relay अब मोबाइल ऐप (ब�
 - आगे (v0.3/v0.4): रिकवरी पासवर्ड (एन्क्रिप्टेड बैकअप), रोज़ की सीमा, Guardians (3 में 2), नॉमिनी (इंतज़ार वाला contract + audit)।
 
 ## इकोसिस्टम (बाहरी डेवलपर, listing)
-देखें [`docs/ECOSYSTEM.md`](../docs/ECOSYSTEM.md): सबके लिए खुला, कोई पाबंदी नहीं — सिर्फ़ तकनीकी सुरक्षा की जाँच; बाहरी डेवलपर अपने GitHub से public `ankora-connect` SDK से जुड़ेंगे; हमारी टीम के ऐप private `labs-apps` में।
+सारे फ़ैसले और सुझाव एक जगह: [`docs/PLAN.md`](../docs/PLAN.md)। इकोसिस्टम: [`docs/ECOSYSTEM.md`](../docs/ECOSYSTEM.md): सबके लिए खुला, कोई पाबंदी नहीं — सिर्फ़ तकनीकी सुरक्षा की जाँच; बाहरी डेवलपर अपने GitHub से public `ankora-connect` SDK से जुड़ेंगे; हमारी टीम के ऐप private `labs-apps` में।
 
 ## मालिक के काम (क्रम से)
 1. **डोमेन:** वेब Ankora (Vercel) को `ankora.infinoraworld.com` पर जोड़ें — passkey इसी डोमेन से बँधेगी (वेब और ऐप दोनों)।
