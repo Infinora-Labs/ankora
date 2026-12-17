@@ -1,0 +1,25 @@
+# Ankora mobile (Stellar TESTNET) — Infinora Labs, Apache-2.0
+# Kept deliberately small: every extra package is extra attack surface.
+name: ankora
+description: Ankora — passkey smart wallet on Stellar (testnet). Non-custodial; no seed phrase.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+  flutter: ">=3.35.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Official Stellar SDK (Soneso): OpenZeppelin smart accounts + WebAuthn passkeys
+  # on Android/iOS/Web, encrypted platform storage, relayer client.
+  stellar_flutter_sdk: ^3.14.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

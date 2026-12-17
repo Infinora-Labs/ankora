@@ -35,7 +35,8 @@ test("only our wallet deploy or contract calls", () => {
 test("origin", () => {
   assert.doesNotThrow(() => checkOrigin("https://ankora.vercel.app", "ankora.vercel.app"));
   assert.throws(() => checkOrigin("https://evil.example", "ankora.vercel.app"), /not allowed/);
-  assert.throws(() => checkOrigin(null, "x"), /Missing/);
+  assert.equal(checkOrigin(null, "x"), "app");   // Ankora mobile app sends no Origin
+  assert.equal(checkOrigin("https://ankora.vercel.app", "ankora.vercel.app"), "web");
   assert.doesNotThrow(() => checkOrigin("https://a.example", "x", "https://a.example"));
 });
 

@@ -1,0 +1,99 @@
+# Builds the Ankora mobile APK (Stellar TESTNET) from stellar-build-ankora/app.
+# Download it from the run page → Artifacts → ankora-apk.
+#
+# Optional repository settings (Settings → Secrets and variables → Actions):
+#   Secrets  ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+#            → a stable release key, so the APK fingerprint (needed in assetlinks.json) never changes.
+#            Without them the APK is debug-signed with a throwaway key (changes every run).
+#   Variables ANKORA_RP_ID (default ankora.infinoraworld.com), ANKORA_RELAYER_URL
+name: Ankora Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "stellar-build-ankora/app/**"
+      - ".github/workflows/ankora-android.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ankora-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: stellar-build-ankora/app
+    env:
+      RP_ID: ${{ vars.ANKORA_RP_ID || 'ankora.infinoraworld.com' }}
+      RELAYER_URL: ${{ vars.ANKORA_RELAYER_URL || 'https://ankora.infinoraworld.com/api/send' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Fill in the missing Android template files (icons, themes, wrapper)
+        # Never overwrites files that already exist (our hardened manifest, gradle, MainActivity).
+        run: flutter create --platforms=android --org com.infinoralabs --project-name ankora .
+
+      - name: Dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Unit tests
+        run: flutter test
+
+      - name: Release key (only if the secrets exist)
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > android/app/upload.jks
+            printf 'storeFile=upload.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$KS_PASS" "$KEY_ALIAS" "$KEY_PASS" > android/key.properties
+            echo "Using the release key."
+          else
+            echo "::warning::No release key secrets — APK is debug-signed (fingerprint changes every run; passkeys need a stable key)."
+          fi
+
+      - name: Build APK (Dart code obfuscated)
+        run: >
+          flutter build apk --release
+          --obfuscate --split-debug-info=build/symbols
+          --dart-define=RP_ID="$RP_ID"
+          --dart-define=RELAYER_URL="$RELAYER_URL"
+
+      - name: Signing fingerprint (put this SHA-256 in assetlinks.json)
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | grep -i "SHA-256" || true
+
+      - name: Remove key files
+        if: always()
+        run: rm -f android/app/upload.jks android/key.properties
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ankora-apk
+          path: stellar-build-ankora/app/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 14
