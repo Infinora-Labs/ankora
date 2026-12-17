@@ -25,6 +25,13 @@ class WalletError implements Exception {
   String toString() => 'WalletError($key${detail == null ? '' : ': $detail'})';
 }
 
+class KeyCount {
+  KeyCount(this.passkeys, this.backups);
+  final int passkeys;
+  final int backups;
+  int get total => passkeys + backups;
+}
+
 class SendResult {
   SendResult(this.hash);
   final String? hash;
@@ -49,8 +56,8 @@ class AnkoraWallet {
       webauthnProvider: PlatformWebAuthnProvider(
         rpId: AnkoraConfig.rpId,
         rpName: AnkoraConfig.rpName,
-        // Only the phone's own fingerprint/face/screen lock, no roaming keys.
-        authenticatorAttachment: 'platform',
+        // null = the phone's own lock (fingerprint / face / PIN) OR a
+        // security key / another phone, so a second device can be added.
       ),
       storage: OZPlatformStorageAdapter(),
       relayerUrl: AnkoraConfig.relayerUrl,
@@ -153,6 +160,106 @@ class AnkoraWallet {
       if (!r.success) throw WalletError('err_send', r.error);
       return SendResult(r.hash);
     });
+  }
+
+  // ---------------------------------------------------------------------
+  // v0.2 — Recovery: key list, second passkey, Recovery Kit, restore
+  // ---------------------------------------------------------------------
+
+  /// How many passkeys and backup keys protect the wallet (default rule 0).
+  Future<KeyCount> keyCount() async {
+    if (address == null) throw WalletError('err_no_wallet');
+    return _guard(() async {
+      final raw = await _kit.contextRuleManager.getContextRule(0);
+      final rule = _kit.contextRuleManager.parseContextRule(raw);
+      var passkeys = 0, backups = 0;
+      for (final sgn in rule.signers) {
+        if (sgn is OZDelegatedSigner) {
+          backups++;
+        } else if (sgn is OZExternalSigner) {
+          passkeys++;
+        }
+      }
+      return KeyCount(passkeys, backups);
+    });
+  }
+
+  /// Adds another passkey (another phone via QR, a security key, or another
+  /// password manager). Asks the current passkey to approve.
+  Future<void> addPasskey(String deviceName) async {
+    return _guard(() async {
+      final r = await _kit.signerManager.addNewPasskeySigner(
+        contextRuleId: 0,
+        userName: deviceName.trim().isEmpty ? 'Ankora backup device' : deviceName.trim(),
+      );
+      final tx = r.transactionResult;
+      if (!tx.success) throw WalletError('err_send', tx.error);
+    });
+  }
+
+  /// Step 1 of the Recovery Kit: a fresh backup key made on this phone.
+  /// It is shown once and never stored or sent anywhere.
+  Future<KeyPair> newBackupKey() async {
+    return _guard(() async {
+      final kp = KeyPair.random();
+      // A delegated signer must be a real Stellar account.
+      if (AnkoraConfig.isTestnet) {
+        await FriendBot.fundTestAccount(kp.accountId);
+        await _waitForAccount(kp.accountId);
+      }
+      return kp;
+    });
+  }
+
+  /// Step 2 (after the owner has written the key down and typed its last
+  /// 6 characters): add the backup key as a signer. Passkey approves.
+  Future<void> addBackupKey(String backupAddress) async {
+    if (!StrKey.isValidStellarAccountId(backupAddress)) throw WalletError('err_address');
+    return _guard(() async {
+      final r = await _kit.signerManager.addDelegated(contextRuleId: 0, address: backupAddress);
+      if (!r.success) throw WalletError('err_send', r.error);
+    });
+  }
+
+  /// New phone: open the wallet with the Recovery Kit (wallet address +
+  /// backup secret) and put a new passkey of this phone on it.
+  /// The secret is used in memory only and forgotten afterwards.
+  Future<String> restoreWithKit({
+    required String walletAddress,
+    required String backupSecret,
+    required String deviceName,
+  }) async {
+    final wallet = walletAddress.trim();
+    final secret = backupSecret.replaceAll(RegExp(r'\s'), '').toUpperCase();
+    if (!StrKey.isValidContractId(wallet)) throw WalletError('err_wallet_address');
+    if (!StrKey.isValidStellarSecretSeed(secret)) throw WalletError('err_secret');
+    return _guard(() async {
+      await _kit.walletOperations.connectToContract(wallet);
+      final backupAddress = await _kit.externalSigners.addFromSecret(secret);
+      try {
+        final r = await _kit.signerManager.addNewPasskeySigner(
+          contextRuleId: 0,
+          userName: deviceName.trim().isEmpty ? 'Ankora (restored)' : deviceName.trim(),
+          selectedSigners: <OZSelectedSigner>[OZSelectedSignerWallet(backupAddress)],
+        );
+        if (!r.transactionResult.success) throw WalletError('err_restore', r.transactionResult.error);
+        // From now on this phone uses its own new passkey.
+        await _kit.walletOperations.connectWallet(
+          options: OZConnectWalletOptions(credentialId: r.credentialId, contractId: wallet),
+        );
+        return wallet;
+      } finally {
+        await _kit.externalSigners.remove(backupAddress); // forget the backup secret
+      }
+    });
+  }
+
+  Future<void> _waitForAccount(String accountId) async {
+    for (var i = 0; i < 15; i++) {
+      if (await _rpc.getAccount(accountId) != null) return;
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+    throw WalletError('err_network', 'account not visible yet');
   }
 
   /// Forget the session on this phone (the wallet itself stays on Stellar;

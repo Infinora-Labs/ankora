@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'amounts.dart';
 import 'config.dart';
 import 'i18n.dart';
+import 'recovery_ui.dart';
 import 'wallet.dart';
 
 void main() {
@@ -61,6 +62,7 @@ class _WalletHomeState extends State<WalletHome> {
   bool _starting = true;
   String? _busy; // i18n key of the running step
   BigInt? _balance;
+  KeyCount? _keys;
   String? _lastTx;
 
   L10n get l => widget.l;
@@ -107,6 +109,18 @@ class _WalletHomeState extends State<WalletHome> {
       if (mounted) setState(() => _balance = b);
     } catch (e) {
       _say(_err(e));
+    }
+    try {
+      final k = await _w.keyCount();
+      if (mounted) setState(() => _keys = k);
+    } catch (_) {/* shown as "…" */}
+  }
+
+  Future<void> _openPage(Widget page) async {
+    final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => page));
+    if (changed == true && mounted) {
+      setState(() {});
+      await _refresh();
     }
   }
 
@@ -170,6 +184,11 @@ class _WalletHomeState extends State<WalletHome> {
                   }),
           child: Text(l.t('open')),
         ),
+        const SizedBox(height: 10),
+        TextButton(
+          onPressed: _busy != null ? null : () => _openPage(RestorePage(wallet: _w, l: l)),
+          child: Text(l.t('restore_title')),
+        ),
       ];
 
   List<Widget> _wallet() {
@@ -198,6 +217,8 @@ class _WalletHomeState extends State<WalletHome> {
         ),
         IconButton(tooltip: l.t('refresh'), onPressed: _refresh, icon: const Icon(Icons.refresh)),
       ]),
+      const Divider(),
+      ..._security(),
       const Divider(),
       Text(l.t('send'), style: Theme.of(context).textTheme.titleMedium),
       TextField(
@@ -232,6 +253,37 @@ class _WalletHomeState extends State<WalletHome> {
         child: Text(l.t('lock')),
       ),
       Text(l.t('lock_hint'), style: Theme.of(context).textTheme.bodySmall),
+    ];
+  }
+
+  List<Widget> _security() {
+    final k = _keys;
+    final one = k != null && k.total < 2;
+    return [
+      Text(l.t('sec_title'), style: Theme.of(context).textTheme.titleMedium),
+      Text(k == null ? '…' : '${l.t('sec_passkeys')}: ${k.passkeys}   ·   ${l.t('sec_backups')}: ${k.backups}'),
+      if (one)
+        Card(
+          color: Colors.red.shade900,
+          child: Padding(padding: const EdgeInsets.all(10), child: Text(l.t('sec_one_key'))),
+        ),
+      const SizedBox(height: 6),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        OutlinedButton(
+          onPressed: _busy != null ? null : () => _openPage(RecoveryKitPage(wallet: _w, l: l)),
+          child: Text(l.t('kit_title')),
+        ),
+        OutlinedButton(
+          onPressed: _busy != null
+              ? null
+              : () => _run('adding_passkey', () async {
+                    await _w.addPasskey(l.t('backup_device'));
+                    _say(l.t('passkey_added'));
+                    await _refresh();
+                  }),
+          child: Text(l.t('add_passkey')),
+        ),
+      ]),
     ];
   }
 
