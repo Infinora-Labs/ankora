@@ -15,7 +15,7 @@ class AnkoraConfig {
   /// `https://RP_ID/.well-known/assetlinks.json` naming this app.
   /// Override at build time: --dart-define=RP_ID=ankora.example.com
   static const String rpId =
-      String.fromEnvironment('RP_ID', defaultValue: 'ankora.infinoraworld.com');
+      String.fromEnvironment('RP_ID', defaultValue: 'ankoratest.infinoraworld.com');
 
   static const String rpName = 'Ankora';
 
@@ -23,7 +23,7 @@ class AnkoraConfig {
   /// Override at build time: --dart-define=RELAYER_URL=https://…/api/send
   static const String relayerUrl = String.fromEnvironment(
     'RELAYER_URL',
-    defaultValue: 'https://ankora.infinoraworld.com/api/send',
+    defaultValue: 'https://ankoratest.infinoraworld.com/api/send',
   );
 
   static const String rpcUrl = 'https://soroban-testnet.stellar.org';

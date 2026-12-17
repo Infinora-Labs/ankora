@@ -43,7 +43,7 @@ The web Ankora (Next.js, v0.2) in the repo root stays as it is; this part is kep
 
 ### सुरक्षा योजना
 1. चाबी: सिर्फ़ passkey (फ़ोन की चिप); seed नहीं; सर्वर पर कोई secret यूज़र का नहीं।
-2. वेब और ऐप का एक ही डोमेन (rpId) `ankora.infinoraworld.com` + `assetlinks.json` (Android) — ताकि एक ही passkey दोनों में चले।
+2. वेब और ऐप का एक ही डोमेन (rpId) `ankoratest.infinoraworld.com` + `assetlinks.json` (Android) — ताकि एक ही passkey दोनों में चले।
 3. Relayer: सिर्फ़ हमारे contracts/तरीके, फ़ीस-सीमा, rate limit, simulation जाँच (smart-account-kit के relayer-proxy जैसी)।
 4. ऐप: Play Integrity / root-emulator पहचान, R8 obfuscation, screenshot/रिकॉर्डिंग रोक (FLAG_SECURE), certificate pinning, सिर्फ़ HTTPS।
 5. APK साइन करने वाली चाबी सिर्फ़ मालिक के पास — GitHub/चैट में कभी नहीं (CI में GitHub Secret)।
@@ -96,7 +96,7 @@ lib/relay.js                       relay अब मोबाइल ऐप (ब�
 सारे फ़ैसले और सुझाव एक जगह: [`docs/PLAN.md`](../docs/PLAN.md)। इकोसिस्टम: [`docs/ECOSYSTEM.md`](../docs/ECOSYSTEM.md): सबके लिए खुला, कोई पाबंदी नहीं — सिर्फ़ तकनीकी सुरक्षा की जाँच; बाहरी डेवलपर अपने GitHub से public `ankora-connect` SDK से जुड़ेंगे; हमारी टीम के ऐप private `labs-apps` में।
 
 ## मालिक के काम (क्रम से)
-1. **डोमेन:** वेब Ankora (Vercel) को `ankora.infinoraworld.com` पर जोड़ें — passkey इसी डोमेन से बँधेगी (वेब और ऐप दोनों)।
+1. **डोमेन:** वेब Ankora (Vercel) को `ankoratest.infinoraworld.com` पर जोड़ें — passkey इसी डोमेन से बँधेगी (वेब और ऐप दोनों)।
 2. **GitHub पर push** की अनुमति दें → Actions पहला APK बनाएगा।
 3. **पक्की release key** (ताकि APK का fingerprint न बदले) — key लैपटॉप पर बनेगी, GitHub Secrets में जाएगी (`ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`)। चैट/रिपो में कभी नहीं।
 4. build log में दिखा **SHA-256 fingerprint** Vercel env `ANKORA_ANDROID_SHA256` में डालें (यह public है) → redeploy।
@@ -108,6 +108,6 @@ lib/relay.js                       relay अब मोबाइल ऐप (ब�
 
 - Ankora mobile = non-custodial Stellar wallet (passkey smart account), separate from the Pi apps. The Infinora token will be its own Stellar asset shown in Ankora.
 - Stack research (18 Dec 2026): **Flutter** recommended — the official `stellar_flutter_sdk` ships OpenZeppelin smart accounts with WebAuthn passkeys on Android/iOS/Web. Alternatives: Kotlin Multiplatform (Soneso KMP SDK smart-account work, SCF #41), React Native/Expo (needs own passkey→Soroban glue). Avoid demo/unaudited kits (e.g. `flutter_passkey_kit`).
-- Same rpId for web and app (`ankora.infinoraworld.com` + assetlinks.json), strict relayer, Play Integrity, obfuscation, FLAG_SECURE, cert pinning, signing key never in git, external audit before mainnet.
+- Same rpId for web and app (`ankoratest.infinoraworld.com` + assetlinks.json), strict relayer, Play Integrity, obfuscation, FLAG_SECURE, cert pinning, signing key never in git, external audit before mainnet.
 - Google Play: non-custodial wallets are out of scope of its crypto licensing policy. India: FIU-IND registration and VDA tax apply to issuers/service providers — get legal advice.
 - v0.1 scaffold (18 Dec 2026): Flutter app in `app/` (create/open wallet with passkey, balance, send XLM), hardened Android settings, CI APK build, `/.well-known/assetlinks.json` on the web app, relay accepts the mobile app. Not compiled locally (no Flutter here) — the first CI run is the compile check.
