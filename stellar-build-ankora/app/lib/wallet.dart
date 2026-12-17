@@ -35,6 +35,9 @@ class AnkoraWallet {
 
   final OZSmartAccountKit _kit;
 
+  /// Our own RPC client for read-only calls (the kit's one is SDK-internal).
+  final SorobanServer _rpc = SorobanServer(AnkoraConfig.rpcUrl);
+
   /// Builds the kit. Must run on the main isolate (Credential Manager needs
   /// the foreground Activity).
   static AnkoraWallet create() {
@@ -125,7 +128,7 @@ class AnkoraWallet {
       final tx = TransactionBuilder(source)
           .addOperation(InvokeHostFunctionOperation(HostFunction.fromXdr(fn)))
           .build();
-      final sim = await _kit.sorobanServer.simulateTransaction(SimulateTransactionRequest(tx));
+      final sim = await _rpc.simulateTransaction(SimulateTransactionRequest(tx));
       if (sim.error != null || sim.resultError != null) {
         throw WalletError('err_network', sim.resultError ?? sim.error?.message);
       }
@@ -161,12 +164,12 @@ class AnkoraWallet {
   /// On testnet, create it with Friendbot when missing.
   Future<Account> _ensureDeployerExists() async {
     final deployer = await _kit.getDeployer();
-    var acc = await _kit.sorobanServer.getAccount(deployer.accountId);
+    var acc = await _rpc.getAccount(deployer.accountId);
     if (acc == null && AnkoraConfig.isTestnet) {
       await FriendBot.fundTestAccount(deployer.accountId);
       for (var i = 0; i < 10 && acc == null; i++) {
         await Future<void>.delayed(const Duration(seconds: 2));
-        acc = await _kit.sorobanServer.getAccount(deployer.accountId);
+        acc = await _rpc.getAccount(deployer.accountId);
       }
     }
     if (acc == null) throw WalletError('err_network', 'deployer account missing');

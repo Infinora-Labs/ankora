@@ -12,7 +12,7 @@ class AnkoraConfig {
   AnkoraConfig._();
 
   /// Domain the passkeys belong to. It must serve
-  /// https://<rpId>/.well-known/assetlinks.json naming this app.
+  /// `https://RP_ID/.well-known/assetlinks.json` naming this app.
   /// Override at build time: --dart-define=RP_ID=ankora.example.com
   static const String rpId =
       String.fromEnvironment('RP_ID', defaultValue: 'ankora.infinoraworld.com');
