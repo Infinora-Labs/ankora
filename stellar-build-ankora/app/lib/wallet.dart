@@ -170,8 +170,9 @@ class AnkoraWallet {
   Future<KeyCount> keyCount() async {
     if (address == null) throw WalletError('err_no_wallet');
     return _guard(() async {
-      final raw = await _kit.contextRuleManager.getContextRule(0);
-      final rule = _kit.contextRuleManager.parseContextRule(raw);
+      final rules = await _kit.contextRuleManager.listContextRules();
+      final rule = rules.where((r) => r.id == 0).firstOrNull;
+      if (rule == null) return KeyCount(0, 0);
       var passkeys = 0, backups = 0;
       for (final sgn in rule.signers) {
         if (sgn is OZDelegatedSigner) {
