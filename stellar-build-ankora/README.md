@@ -111,3 +111,22 @@ lib/relay.js                       relay अब मोबाइल ऐप (ब�
 - Same rpId for web and app (`ankora-opal.vercel.app` + assetlinks.json), strict relayer, Play Integrity, obfuscation, FLAG_SECURE, cert pinning, signing key never in git, external audit before mainnet.
 - Google Play: non-custodial wallets are out of scope of its crypto licensing policy. India: FIU-IND registration and VDA tax apply to issuers/service providers — get legal advice.
 - v0.1 scaffold (18 Dec 2026): Flutter app in `app/` (create/open wallet with passkey, balance, send XLM), hardened Android settings, CI APK build, `/.well-known/assetlinks.json` on the web app, relay accepts the mobile app. Not compiled locally (no Flutter here) — the first CI run is the compile check.
+
+
+## v0.3 (18 Dec 2026) — G address, Receive QR, Swap prototype, stable key
+
+- **Plain G account** next to the smart wallet (C): for exchanges and future bridges.
+  Key in Android Keystore-encrypted storage; every use asks for the passkey (fingerprint).
+  The Recovery Kit backup key is a co-signer, so a new phone gets the G account back too
+  (old phone key switched off). Mainnet G creation is not built yet (needs funding from C).
+- **G → C** in one tap ("Move to smart wallet"); send from C or G; C → G works (token transfer).
+- **Receive** page with QR for C and G. **Swap prototype**: XLM ↔ USDC on the Stellar DEX (from G).
+- Simpler home: balance cards + Send / Receive / Swap; error dialog shows the technical reason;
+  each send shows how many seconds it took.
+- CI runs a **real testnet check** (`flutter test --tags network`): G→G, G→C, token→G,
+  recovery with the backup key, swap. First run: every step ~4.5–5 s (one Stellar ledger).
+- **Stable signing key**: CI derives it from one secret phrase `ANKORA_SIGNING_SEED`
+  (`tools/derive_keystore.py`), so the fingerprint stops changing.
+
+Speed note: a Stellar ledger closes about every 5 seconds, so ~5 s per confirmed payment is
+the network's floor; under 3 s is not possible for a confirmed transaction.
