@@ -145,3 +145,12 @@ the network's floor; under 3 s is not possible for a confirmed transaction.
 - **Tokens**: add any Soroban token by contract (USDC testnet quick-add), balances on home, send from C.
 - **Live price** XLM / USDC (CoinGecko, mainnet market price; testnet coins have no value).
 - CI testnet check now also covers history, token info, read speed (~80 ms) and prices.
+
+## v0.5 (18 Dec 2026)
+
+- Logo B (shield + gold hexagon + sprout): launcher icon (adaptive) and in-app header.
+- APK per CPU: arm64 **21 MB** (was 70 MB), armeabi-v7a 18.7 MB; QR model from Google Play services.
+- Dark testnet bar; sent = red, received = green; green tick on copy and on the selected option.
+- Swap: rate, market price (CoinGecko) comparison, >5 % warning; **Ankora fee → treasury** in the
+  same transaction (`--dart-define=ANKORA_TREASURY=G…`, `ANKORA_SWAP_FEE_BPS`, default 30 = 0.30 %);
+  off until a treasury is set. CI proves it: 0.5 % of 10 XLM → treasury got exactly 0.05 XLM.
