@@ -89,6 +89,30 @@ class _WalletHomeState extends State<WalletHome> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
+  /// Error with its technical reason, so a screenshot tells us what broke.
+  void _showError(Object e) {
+    final detail = e is WalletError ? e.detail : e.toString();
+    if (detail == null || detail.isEmpty || !mounted) {
+      _say(_err(e));
+      return;
+    }
+    final short = detail.length > 400 ? '${detail.substring(0, 400)}…' : detail;
+    showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text(_err(e)),
+        content: SingleChildScrollView(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(l.t('err_detail'), style: Theme.of(context).textTheme.labelMedium),
+            const SizedBox(height: 6),
+            SelectableText(short, style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
+          ]),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(l.t('ok')))],
+      ),
+    );
+  }
+
   String _err(Object e) => e is WalletError ? l.t(e.key) : l.t('err_network');
 
   Future<void> _run(String busyKey, Future<void> Function() job) async {
@@ -97,23 +121,24 @@ class _WalletHomeState extends State<WalletHome> {
     try {
       await job();
     } catch (e) {
-      _say(_err(e));
+      _showError(e);
     } finally {
       if (mounted) setState(() => _busy = null);
     }
   }
 
   Future<void> _refresh() async {
-    try {
-      final b = await _w.balance();
-      if (mounted) setState(() => _balance = b);
-    } catch (e) {
-      _say(_err(e));
-    }
-    try {
-      final k = await _w.keyCount();
-      if (mounted) setState(() => _keys = k);
-    } catch (_) {/* shown as "…" */}
+    // Balance and key list load at the same time.
+    await Future.wait([
+      _w.balance().then((b) {
+        if (mounted) setState(() => _balance = b);
+      }).catchError((Object e) {
+        _say(_err(e));
+      }),
+      _w.keyCount().then((k) {
+        if (mounted) setState(() => _keys = k);
+      }).catchError((Object _) {/* shown as "…" */}),
+    ]);
   }
 
   Future<void> _openPage(Widget page) async {
@@ -143,15 +168,18 @@ class _WalletHomeState extends State<WalletHome> {
                       child: Padding(padding: const EdgeInsets.all(10), child: Text(l.t('testnet'))),
                     ),
                   const SizedBox(height: 12),
+                  if (_busy != null)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Row(children: [
+                          const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                          const SizedBox(width: 12),
+                          Expanded(child: Text(l.t(_busy!))),
+                        ]),
+                      ),
+                    ),
                   if (!_w.isConnected) ..._welcome() else ..._wallet(),
-                  if (_busy != null) ...[
-                    const SizedBox(height: 20),
-                    Row(children: [
-                      const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
-                      const SizedBox(width: 12),
-                      Expanded(child: Text(l.t(_busy!))),
-                    ]),
-                  ],
                 ],
               ),
       ),
@@ -234,8 +262,15 @@ class _WalletHomeState extends State<WalletHome> {
       ),
       const SizedBox(height: 10),
       FilledButton(
+        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
         onPressed: _busy != null ? null : _send,
-        child: Text(l.t('send_btn')),
+        child: _busy == 'sending'
+            ? Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                const SizedBox(width: 10),
+                Text(l.t('sending')),
+              ])
+            : Text(l.t('send_btn')),
       ),
       if (_lastTx != null) ...[
         const SizedBox(height: 10),
@@ -288,6 +323,7 @@ class _WalletHomeState extends State<WalletHome> {
   }
 
   Future<void> _send() async {
+    FocusScope.of(context).unfocus(); // close the keyboard so the screen stays visible
     final to = _to.text.trim();
     if (!AnkoraWallet.isValidRecipient(to)) {
       _say(l.t('err_address'));
@@ -298,12 +334,15 @@ class _WalletHomeState extends State<WalletHome> {
       _say(l.t(bad));
       return;
     }
+    final sentStroops = toStroops(_amount.text);
     await _run('sending', () async {
       final r = await _w.sendXlm(to: to, amount: _amount.text);
       if (!mounted) return;
       setState(() {
         _lastTx = r.hash;
         _amount.clear();
+        // Show the new balance at once; _refresh confirms it from the network.
+        if (_balance != null) _balance = _balance! - sentStroops;
       });
       _say(l.t('sent'));
       await _refresh();

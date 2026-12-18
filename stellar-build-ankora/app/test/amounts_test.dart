@@ -28,7 +28,7 @@ void main() {
 
   test('every error key has Hindi and English', () {
     for (final k in ['amount_empty', 'amount_bad', 'amount_decimals', 'amount_zero', 'amount_more',
-        'err_address', 'err_self', 'err_cancelled', 'err_passkey', 'err_no_wallet', 'err_send', 'err_network']) {
+        'err_address', 'err_self', 'err_cancelled', 'err_passkey', 'err_no_wallet', 'err_send', 'err_network', 'err_no_account']) {
       expect(L10n('hi').t(k), isNot(k));
       expect(L10n('en').t(k), isNot(k));
     }

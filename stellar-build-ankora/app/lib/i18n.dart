@@ -91,6 +91,9 @@ class L10n {
     'amount_zero': {'hi': 'रकम 0 से ज़्यादा हो', 'en': 'Amount must be more than 0'},
     'amount_more': {'hi': 'बैलेंस से ज़्यादा', 'en': 'More than your balance'},
     'err_address': {'hi': 'पता सही नहीं (G… या C… होना चाहिए)', 'en': 'Address is not valid (must start with G… or C…)'},
+    'err_no_account': {'hi': 'यह पता Stellar पर अभी बना ही नहीं है — पहले उसमें XLM आना चाहिए', 'en': 'This address does not exist on Stellar yet'},
+    'err_detail': {'hi': 'तकनीकी कारण (Claude को फ़ोटो भेजें)', 'en': 'Technical reason (send a screenshot)'},
+    'ok': {'hi': 'ठीक है', 'en': 'OK'},
     'err_self': {'hi': 'अपने ही पते पर नहीं भेज सकते', 'en': 'You cannot send to your own address'},
     'err_cancelled': {'hi': 'आपने रद्द किया', 'en': 'You cancelled'},
     'err_passkey': {

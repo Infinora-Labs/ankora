@@ -152,10 +152,20 @@ class AnkoraWallet {
     if (!isValidRecipient(recipient)) throw WalletError('err_address');
     if (recipient == address) throw WalletError('err_self');
     return _guard(() async {
+      // A plain Stellar account (G…) must already exist, or the transfer
+      // fails after the fingerprint. Check first (no prompt, one RPC call).
+      if (StrKey.isValidStellarAccountId(recipient) &&
+          await _rpc.getAccount(recipient) == null) {
+        throw WalletError('err_no_account');
+      }
       final r = await _kit.transactionOperations.transfer(
         tokenContract: AnkoraConfig.nativeToken,
         recipient: recipient,
         amount: amount.trim(),
+        decimals: 7, // XLM: skip one network lookup
+        // Testnet: straight to Soroban RPC (same path as wallet creation),
+        // no extra hop through the relay. Mainnet will use the relay.
+        forceMethod: AnkoraConfig.isTestnet ? OZSubmissionMethod.rpc : null,
       );
       if (!r.success) throw WalletError('err_send', r.error);
       return SendResult(r.hash);
