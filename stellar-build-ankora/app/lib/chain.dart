@@ -59,6 +59,16 @@ class ChainReader {
     return TokenInfo(contract, s, d);
   }
 
+  /// Testnet TINP as a Soroban token (its Stellar Asset Contract).
+  static String tinpContract() =>
+      Asset.createNonNativeAsset(AnkoraConfig.tinpCode, AnkoraConfig.tinpIssuer).contractId(Network.TESTNET);
+
+  /// Tokens every smart wallet shows by default.
+  static List<TokenInfo> defaultTokens() => [
+        TokenInfo(usdcContract(), 'USDC', 7),
+        TokenInfo(tinpContract(), 'TINP', 7),
+      ];
+
   /// Testnet USDC as a Soroban token (its Stellar Asset Contract).
   static String usdcContract() =>
       Asset.createNonNativeAsset(AnkoraConfig.usdcCode, AnkoraConfig.usdcIssuer).contractId(Network.TESTNET);
@@ -98,7 +108,7 @@ class Prices {
 // History
 // ---------------------------------------------------------------------------
 
-enum TxKind { sent, received, swap, opened, other }
+enum TxKind { sent, received, swap, opened, fee, feeIn, other }
 
 class HistoryItem {
   HistoryItem({
@@ -124,13 +134,18 @@ String _assetName(String type, String? code) => type == 'native' ? 'XLM' : (code
 
 /// G account: last payments, swaps and token transfers (Horizon).
 Future<List<HistoryItem>> gHistory(StellarSDK sdk, String account, {int limit = 40}) async {
-  final page = await sdk.payments.forAccount(account).order(RequestBuilderOrder.DESC).limit(limit).execute();
+  final req = sdk.payments.forAccount(account).order(RequestBuilderOrder.DESC).limit(limit);
+  req.queryParameters['join'] = 'transactions'; // to read the memo
+  final page = await req.execute();
   final out = <HistoryItem>[];
   for (final op in page.records) {
     if (op is PaymentOperationResponse) {
       final sent = op.from == account;
+      final memo = op.transaction?.memo;
+      final isFee = memo is MemoText && memo.text == 'ANKORA SWAP FEE' && op.assetType == 'native' &&
+          (sent ? op.to == AnkoraConfig.treasury : account == AnkoraConfig.treasury);
       out.add(HistoryItem(
-        kind: sent ? TxKind.sent : TxKind.received,
+        kind: isFee ? (sent ? TxKind.fee : TxKind.feeIn) : (sent ? TxKind.sent : TxKind.received),
         amount: op.amount,
         asset: _assetName(op.assetType, op.assetCode),
         hash: op.transactionHash,
@@ -171,6 +186,14 @@ Future<List<HistoryItem>> gHistory(StellarSDK sdk, String account, {int limit = 
           other: sent ? ch.to : ch.from,
         ));
       }
+    }
+  }
+  // older swaps (before the memo): a payment to the treasury inside a swap tx
+  final swapTx = {for (final h in out) if (h.kind == TxKind.swap) h.hash};
+  for (var i = 0; i < out.length; i++) {
+    final h = out[i];
+    if (h.kind == TxKind.sent && h.other == AnkoraConfig.treasury && swapTx.contains(h.hash)) {
+      out[i] = HistoryItem(kind: TxKind.fee, amount: h.amount, asset: h.asset, hash: h.hash, time: h.time, other: h.other);
     }
   }
   return out;

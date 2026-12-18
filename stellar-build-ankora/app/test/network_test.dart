@@ -8,6 +8,7 @@ import 'package:ankora/chain.dart';
 import 'package:ankora/config.dart';
 import 'package:ankora/g_account.dart';
 import 'package:ankora/pools.dart';
+import 'package:ankora/wallet_error.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart';
 
@@ -82,6 +83,19 @@ void main() {
       final t2 = double.parse((await ops.balances(t.accountId)).xlm);
       print('TREASURY got ${(t2 - t1).toStringAsFixed(7)} XLM from TINP→XLM');
       expect(t2 - t1, greaterThan(0));
+
+      // send TINP G→G: blocked without trustline, works after it
+      final r2 = KeyPair.random();
+      await ops.openTestAccount(r2.accountId);
+      await expectLater(
+        ops.sendAsset(key: device, from: a.accountId, to: r2.accountId, asset: Assets.tinp, amount: '5'),
+        throwsA(isA<WalletError>().having((e) => e.key, 'key', 'err_no_trust')),
+      );
+      await ops.ensureTrust(key: r2, account: r2.accountId, asset: Assets.tinp);
+      await ops.sendAsset(key: device, from: a.accountId, to: r2.accountId, asset: Assets.tinp, amount: '5');
+      print('SEND TINP G→G OK: ${(await ops.balances(r2.accountId)).tinp} TINP');
+      final hist = await gHistory(ops.sdk, a.accountId);
+      print('HISTORY with memo join: ${hist.length} items, kinds ${hist.map((h) => h.kind.name).toSet()}');
 
       // pool deposit + withdraw from the G account
       final pops = PoolOps(sdk: ops.sdk);

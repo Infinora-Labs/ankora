@@ -6,15 +6,17 @@ import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart' show Asset, KeyPai
 
 import 'g_account.dart';
 import 'i18n.dart';
+import 'pages.dart' show TopUp, ensureInG;
 import 'pools.dart';
 import 'ui_common.dart';
 import 'wallet.dart';
 
 class PoolPage extends StatefulWidget {
-  const PoolPage({super.key, required this.l, required this.g});
+  const PoolPage({super.key, required this.l, required this.g, this.topUp});
 
   final L10n l;
   final GAccount g;
+  final TopUp? topUp;
 
   @override
   State<PoolPage> createState() => _PoolPageState();
@@ -175,8 +177,17 @@ class _PoolPageState extends State<PoolPage> {
                   busyLabel: l.t('pool_working'),
                   onPressed: p.empty
                       ? null
-                      : () => _act(l.t('pool_added'),
-                          (key, account) => _ops.deposit(key: key, account: account, pool: p, xlm: _xlm.text.trim())),
+                      : () async {
+                          final x = _xlm.text.trim();
+                          final v = double.tryParse(x) ?? 0;
+                          if (v <= 0) return;
+                          // both sides must be in G — offer to bring them from C
+                          if (!await ensureInG(context, l, widget.g, widget.topUp, 'XLM', x)) return;
+                          if (!context.mounted) return;
+                          if (!await ensureInG(context, l, widget.g, widget.topUp, code, (v * p.price * 1.01).toStringAsFixed(7))) return;
+                          await _act(l.t('pool_added'),
+                              (key, account) => _ops.deposit(key: key, account: account, pool: p, xlm: x));
+                        },
                 ),
                 if (me != null && me.shares > 0) ...[
                   const SizedBox(height: 20),

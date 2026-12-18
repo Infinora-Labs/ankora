@@ -26,28 +26,36 @@ class SendPage extends StatefulWidget {
     required this.wallet,
     required this.g,
     this.cBalance,
-    this.gXlm,
+    this.gBal,
     this.tokens = const [],
     this.tokenBalances = const {},
+    this.initialFrom = 'c',
+    this.initialTo,
+    this.initialAsset,
+    this.initialAmount,
   });
 
   final L10n l;
   final AnkoraWallet wallet;
   final GAccount g;
   final BigInt? cBalance; // stroops
-  final String? gXlm; // decimal text
-  final List<TokenInfo> tokens;
+  final GBalances? gBal;
+  final List<TokenInfo> tokens; // C tokens (USDC, TINP, added ones)
   final Map<String, BigInt> tokenBalances;
+  final String initialFrom;
+  final String? initialTo;
+  final String? initialAsset; // 'XLM' | code | contract
+  final String? initialAmount;
 
   @override
   State<SendPage> createState() => _SendPageState();
 }
 
 class _SendPageState extends State<SendPage> {
-  final _to = TextEditingController();
-  final _amount = TextEditingController();
-  String _from = 'c';
-  String _asset = 'XLM'; // 'XLM' or a token contract id
+  late final _to = TextEditingController(text: widget.initialTo ?? '');
+  late final _amount = TextEditingController(text: widget.initialAmount ?? '');
+  late String _from = widget.initialFrom;
+  late String _asset = widget.initialAsset ?? 'XLM'; // C: 'XLM' or contract id · G: 'XLM' | 'USDC' | 'TINP'
   bool _busy = false;
   bool _sent = false;
   SendResult? _result;
@@ -56,22 +64,50 @@ class _SendPageState extends State<SendPage> {
   L10n get l => widget.l;
 
   @override
+  void initState() {
+    super.initState();
+    if (_from == 'c' && _asset != 'XLM' && widget.tokens.every((t) => t.contract != _asset)) {
+      final byCode = widget.tokens.where((t) => t.symbol == _asset).firstOrNull;
+      _asset = byCode?.contract ?? 'XLM';
+    }
+  }
+
+  @override
   void dispose() {
     _to.dispose();
     _amount.dispose();
     super.dispose();
   }
 
-  TokenInfo? get _token => _asset == 'XLM' ? null : widget.tokens.where((t) => t.contract == _asset).firstOrNull;
+  TokenInfo? get _token => _from == 'c' && _asset != 'XLM' ? widget.tokens.where((t) => t.contract == _asset).firstOrNull : null;
   int get _decimals => _token?.decimals ?? 7;
-  String get _symbol => _token?.symbol ?? 'XLM';
+  String get _symbol => _from == 'c' ? (_token?.symbol ?? 'XLM') : _asset;
+
+  Asset get _gAsset => switch (_asset) { 'USDC' => Assets.usdc, 'TINP' => Assets.tinp, _ => Assets.xlm };
+
+  List<DropdownMenuItem<String>> get _choices {
+    if (_from == 'c') {
+      return [
+        const DropdownMenuItem(value: 'XLM', child: Text('XLM')),
+        for (final t in widget.tokens) DropdownMenuItem(value: t.contract, child: Text(t.symbol)),
+      ];
+    }
+    final b = widget.gBal;
+    return [
+      const DropdownMenuItem(value: 'XLM', child: Text('XLM')),
+      if (b?.usdc != null) const DropdownMenuItem(value: 'USDC', child: Text('USDC')),
+      if (b?.tinp != null) const DropdownMenuItem(value: 'TINP', child: Text('TINP')),
+    ];
+  }
 
   BigInt? get _available {
     if (_from == 'c') return _token == null ? widget.cBalance : widget.tokenBalances[_asset];
-    final g = widget.gXlm;
-    if (g == null) return null;
+    final b = widget.gBal;
+    if (b == null) return null;
+    if (_asset == 'USDC') return b.usdc == null ? null : toStroops(b.usdc!);
+    if (_asset == 'TINP') return b.tinp == null ? null : toStroops(b.tinp!);
     final keep = toStroops(gKeep);
-    final have = toStroops(g);
+    final have = toStroops(b.xlm);
     return have > keep ? have - keep : BigInt.zero;
   }
 
@@ -98,11 +134,11 @@ class _SendPageState extends State<SendPage> {
     final a = _available;
     if (a == null) return;
     var v = a;
-    if (_token == null) {
+    if (_symbol == 'XLM') {
       final fee = BigInt.from(100000); // leave 0.01 XLM for the network fee
       v = a > fee ? a - fee : BigInt.zero;
     }
-    setState(() => _amount.text = formatStroops(v, decimals: _decimals));
+    setState(() => _amount.text = formatStroops(v, decimals: _decimals).replaceAll(',', ''));
   }
 
   Future<void> _send() async {
@@ -125,11 +161,17 @@ class _SendPageState extends State<SendPage> {
     try {
       final SendResult r;
       if (_from == 'g') {
-        r = await widget.g.send(to: to, amount: _amount.text);
-      } else if (_token != null) {
-        r = await widget.wallet.sendToken(token: _token!.contract, decimals: _decimals, to: to, amount: _amount.text);
+        r = await widget.g.sendAsset(to: to, asset: _gAsset, amount: _amount.text);
       } else {
-        r = await widget.wallet.sendXlm(to: to, amount: _amount.text);
+        final t = _token;
+        // a G receiver needs a trustline for a classic asset (USDC / TINP)
+        if (t != null && to == widget.g.id) {
+          final classic = t.symbol == 'USDC' ? Assets.usdc : (t.symbol == 'TINP' ? Assets.tinp : null);
+          if (classic != null) await widget.g.ensureTrust(classic);
+        }
+        r = t == null
+            ? await widget.wallet.sendXlm(to: to, amount: _amount.text)
+            : await widget.wallet.sendToken(token: t.contract, decimals: _decimals, to: to, amount: _amount.text);
       }
       sw.stop();
       if (!mounted) return;
@@ -150,6 +192,8 @@ class _SendPageState extends State<SendPage> {
   Widget build(BuildContext context) {
     final hasG = widget.g.exists;
     final avail = _available;
+    final choices = _choices;
+    if (choices.every((c) => c.value != _asset)) _asset = 'XLM';
     return PopScope(
       canPop: !_busy,
       child: Scaffold(
@@ -172,23 +216,19 @@ class _SendPageState extends State<SendPage> {
                     ? null
                     : (s) => setState(() {
                           _from = s.first;
-                          if (_from == 'g') _asset = 'XLM';
+                          _asset = 'XLM';
                         }),
               ),
               const SizedBox(height: 12),
             ],
-            if (_from == 'c' && widget.tokens.isNotEmpty) ...[
-              DropdownButtonFormField<String>(
-                initialValue: _asset,
-                decoration: InputDecoration(labelText: l.t('asset')),
-                items: [
-                  const DropdownMenuItem(value: 'XLM', child: Text('XLM')),
-                  for (final t in widget.tokens) DropdownMenuItem(value: t.contract, child: Text(t.symbol)),
-                ],
-                onChanged: _busy ? null : (v) => setState(() => _asset = v ?? 'XLM'),
-              ),
-              const SizedBox(height: 8),
-            ],
+            DropdownButtonFormField<String>(
+              key: ValueKey('asset-$_from'),
+              initialValue: _asset,
+              decoration: InputDecoration(labelText: l.t('select_token'), prefixIcon: const Icon(Icons.toll_outlined)),
+              items: choices,
+              onChanged: _busy ? null : (v) => setState(() => _asset = v ?? 'XLM'),
+            ),
+            const SizedBox(height: 8),
             if (avail != null)
               Text('${l.t('available')}: ${formatStroops(avail, decimals: _decimals)} $_symbol',
                   style: Theme.of(context).textTheme.bodySmall),
@@ -344,11 +384,45 @@ class _ReceivePageState extends State<ReceivePage> {
 // Swap (prototype, Stellar DEX, from the G account)
 // ---------------------------------------------------------------------------
 
+/// Brings [amount] of [code] ('XLM' | 'USDC' | 'TINP') from the smart wallet
+/// (C) to the G account. Returns true when done.
+typedef TopUp = Future<bool> Function(String code, String amount);
+
+/// If G has less than [need] of [code], offers to bring the difference from C.
+/// Returns false when the user said no or the top-up failed.
+Future<bool> ensureInG(BuildContext context, L10n l, GAccount g, TopUp? topUp, String code, String need) async {
+  final b = await g.balances();
+  final have = switch (code) {
+    'USDC' => toStroops(b.usdc ?? '0'),
+    'TINP' => toStroops(b.tinp ?? '0'),
+    _ => toStroops(b.xlm) - toStroops('3'), // 3 XLM stays to keep G open
+  };
+  final want = toStroops(need);
+  if (have >= want || topUp == null) return true;
+  final missing = want - (have > BigInt.zero ? have : BigInt.zero) + (code == 'XLM' ? BigInt.from(1000000) : BigInt.zero);
+  final amt = formatStroops(missing);
+  if (!context.mounted) return false;
+  final yes = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(l.t('g_low')),
+      content: Text('${l.t('g_low_q')} $amt $code'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l.t('cancel'))),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l.t('bring_from_c'))),
+      ],
+    ),
+  );
+  if (yes != true) return false;
+  return topUp(code, amt);
+}
+
 class SwapPage extends StatefulWidget {
-  const SwapPage({super.key, required this.l, required this.g});
+  const SwapPage({super.key, required this.l, required this.g, this.topUp});
 
   final L10n l;
   final GAccount g;
+  final TopUp? topUp;
 
   @override
   State<SwapPage> createState() => _SwapPageState();
@@ -439,6 +513,13 @@ class _SwapPageState extends State<SwapPage> {
       _busy = true;
       _result = null;
     });
+    try {
+      if (!await ensureInG(context, l, widget.g, widget.topUp, _fromCode, _amount.text)) return;
+    } catch (e) {
+      if (mounted) await showWalletError(context, l, e);
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     final sw = Stopwatch()..start();
     try {
       final r = await widget.g.swap(from: _from, to: _to, amount: _amount.text);
@@ -599,12 +680,15 @@ class _HistoryPageState extends State<HistoryPage> {
         TxKind.received => Icons.south_west,
         TxKind.swap => Icons.swap_horiz,
         TxKind.opened => Icons.add_circle_outline,
+        TxKind.fee => Icons.account_balance_outlined,
+        TxKind.feeIn => Icons.savings_outlined,
         TxKind.other => Icons.receipt_long,
       };
 
   Color? _color(TxKind k) => switch (k) {
         TxKind.sent => sentRed,
-        TxKind.received || TxKind.opened => okGreen,
+        TxKind.received || TxKind.opened || TxKind.feeIn => okGreen,
+        TxKind.fee => Colors.amber,
         _ => null,
       };
 
@@ -612,6 +696,8 @@ class _HistoryPageState extends State<HistoryPage> {
         TxKind.sent => l.t('h_sent'),
         TxKind.received => l.t('h_received'),
         TxKind.swap => l.t('swap'),
+        TxKind.fee => l.t('h_fee'),
+        TxKind.feeIn => l.t('h_fee_in'),
         TxKind.opened => l.t('h_opened'),
         TxKind.other => l.t('tx'),
       };
@@ -628,6 +714,9 @@ class _HistoryPageState extends State<HistoryPage> {
   @override
   Widget build(BuildContext context) {
     final items = _items;
+    final feeOf = <String, String>{
+      for (final h in items ?? const <HistoryItem>[]) if (h.kind == TxKind.fee) h.hash: h.amount,
+    };
     return Scaffold(
       appBar: AppBar(
         title: Text(l.t('history')),
@@ -668,8 +757,13 @@ class _HistoryPageState extends State<HistoryPage> {
                       const SizedBox(width: 8),
                       Expanded(child: Text('${_label(it.kind)}  ${it.amount} ${it.asset}', style: Theme.of(context).textTheme.titleSmall)),
                     ]),
-                    if (it.extra != null) Text(it.extra!),
-                    if (it.other != null) Text('${it.kind == TxKind.sent ? l.t('h_to') : l.t('h_from')}: ${_short(it.other)}'),
+                    if (it.extra != null)
+                      Text(it.kind == TxKind.swap && feeOf[it.hash] != null
+                          ? '${it.extra!} · ${l.t('ankora_fee')} ${feeOf[it.hash]} XLM'
+                          : it.extra!),
+                    if (it.other != null)
+                      Text('${it.kind == TxKind.sent || it.kind == TxKind.fee ? l.t('h_to') : l.t('h_from')}: '
+                          '${it.kind == TxKind.fee ? '${l.t('treasury')} ' : ''}${_short(it.other)}'),
                     Text(_time(it.time), style: Theme.of(context).textTheme.bodySmall),
                     SelectableText(it.hash, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
                     HashButtons(l: l, hash: it.hash),

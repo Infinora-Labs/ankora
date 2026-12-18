@@ -41,6 +41,9 @@ class SwapQuote {
   final String swapped; // amount that goes into the DEX after the fee
 }
 
+/// Memo on every swap that pays the Ankora fee, so reports can label it.
+const swapFeeMemo = 'ANKORA SWAP FEE';
+
 class GOps {
   GOps({StellarSDK? sdk, SorobanServer? rpc, String? treasury, int? feeBps})
       : sdk = sdk ?? StellarSDK(AnkoraConfig.horizonUrl),
@@ -92,10 +95,11 @@ class GOps {
   }
 
   /// Classic transaction through Horizon (it waits for the ledger, ~5 s).
-  Future<String> _submit(String account, List<Operation> ops, List<KeyPair> signers) async {
+  Future<String> _submit(String account, List<Operation> ops, List<KeyPair> signers, {String? memo}) async {
     final acc = await load(account);
     if (acc == null) throw WalletError('err_no_account');
     var b = TransactionBuilder(acc);
+    if (memo != null) b = b.addMemo(Memo.text(memo));
     for (final op in ops) {
       b = b.addOperation(op);
     }
@@ -128,6 +132,38 @@ class GOps {
     return _submit(from, [PaymentOperationBuilder(to, Asset.NATIVE, amount.trim()).build()], [key]);
   }
 
+  /// Any classic asset from G: to a G account by payment (the receiver must
+  /// have a trustline — checked first), to a C/W address through the asset's
+  /// token contract (SAC).
+  Future<String> sendAsset({required KeyPair key, required String from, required String to, required Asset asset, required String amount}) async {
+    if (asset is AssetTypeNative) return sendXlm(key: key, from: from, to: to, amount: amount);
+    final credit = asset as AssetTypeCreditAlphaNum;
+    if (StrKey.isValidContractId(to) || StrKey.isValidMuxedContractId(to)) {
+      return sacTransfer(key: key, from: from, to: to, stroops: toStroops(amount), token: asset.contractId(net));
+    }
+    final dest = await load(to);
+    if (dest == null) throw WalletError('err_no_account');
+    final ok = dest.balances.any((b) => b.assetCode == credit.code && b.assetIssuer == credit.issuerId);
+    if (!ok) throw WalletError('err_no_trust', '${credit.code} · $to');
+    return _submit(from, [PaymentOperationBuilder(to, asset, amount.trim()).build()], [key]);
+  }
+
+  /// Adds a trustline so this G account can hold [asset] (no-op if present).
+  Future<void> ensureTrust({required KeyPair key, required String account, required Asset asset}) async {
+    if (asset is! AssetTypeCreditAlphaNum) return;
+    final acc = await load(account);
+    if (acc == null) throw WalletError('err_no_account');
+    if (acc.balances.any((b) => b.assetCode == asset.code && b.assetIssuer == asset.issuerId)) return;
+    await _submit(account, [ChangeTrustOperationBuilder(asset, ChangeTrustOperationBuilder.MAX_LIMIT).build()], [key]);
+  }
+
+  /// Does this G account already hold / trust [asset]?
+  Future<bool> trusts(String account, Asset asset) async {
+    if (asset is! AssetTypeCreditAlphaNum) return true;
+    final acc = await load(account);
+    return acc != null && acc.balances.any((b) => b.assetCode == asset.code && b.assetIssuer == asset.issuerId);
+  }
+
   /// XLM token contract transfer paid and signed by the G account
   /// (Soroban, straight to RPC, polled every 0.7 s).
   Future<String> sacTransfer({
@@ -135,11 +171,12 @@ class GOps {
     required String from,
     required String to,
     required BigInt stroops,
+    String? token,
   }) async {
     final acc = await load(from);
     if (acc == null) throw WalletError('err_no_account');
     final fn = InvokeContractHostFunction(
-      AnkoraConfig.nativeToken,
+      token ?? AnkoraConfig.nativeToken,
       'transfer',
       arguments: <XdrSCVal>[
         XdrSCVal.forAddressStrKey(from),
@@ -227,7 +264,7 @@ class GOps {
       if (fee > BigInt.zero) PaymentOperationBuilder(treasury, Asset.NATIVE, _dec(fee)).build(),
       PathPaymentStrictSendOperationBuilder(from, sendAmount, account, to, _dec(minOut)).setPath(best.path).build(),
       if (feeOut > BigInt.zero) PaymentOperationBuilder(treasury, Asset.NATIVE, _dec(feeOut)).build(),
-    ], [key]);
+    ], [key], memo: (fee > BigInt.zero || feeOut > BigInt.zero) ? swapFeeMemo : null);
   }
 
   /// New phone: find the G account that has [backup] as a signer, put
@@ -349,6 +386,26 @@ class GAccount {
     final sw = Stopwatch()..start();
     final hash = await ops.swap(key: key, account: me, from: from, to: to, amount: amount);
     return SendResult(hash, networkMs: sw.elapsedMilliseconds);
+  }
+
+  Future<SendResult> sendAsset({required String to, required Asset asset, required String amount}) async {
+    final me = id;
+    if (me == null) throw WalletError('err_no_wallet');
+    final recipient = to.trim();
+    if (recipient == me) throw WalletError('err_self');
+    final key = await _unlock();
+    final sw = Stopwatch()..start();
+    final hash = await ops.sendAsset(key: key, from: me, to: recipient, asset: asset, amount: amount);
+    return SendResult(hash, networkMs: sw.elapsedMilliseconds);
+  }
+
+  /// Makes sure this G can receive [asset] (adds the trustline after the fingerprint).
+  Future<void> ensureTrust(Asset asset) async {
+    final me = id;
+    if (me == null) throw WalletError('err_no_wallet');
+    if (await ops.trusts(me, asset)) return;
+    final key = await _unlock();
+    await ops.ensureTrust(key: key, account: me, asset: asset);
   }
 
   /// Runs [job] with the G key after the fingerprint (used by the Pool page).
