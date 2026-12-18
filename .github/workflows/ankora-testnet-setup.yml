@@ -1,0 +1,31 @@
+# One-time testnet setup: TINP test points + XLM/TINP pool. Runs only when
+# the setup script changes. Fresh random keys, issuer locked, nothing kept.
+name: Ankora testnet setup (TINP pool)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "stellar-build-ankora/app/test/setup/**"
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: stellar-build-ankora/app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Create TINP and seed the pool
+        run: flutter test --tags setup --reporter expanded test/setup/tinp_setup_test.dart

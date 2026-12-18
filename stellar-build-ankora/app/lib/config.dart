@@ -58,6 +58,11 @@ class AnkoraConfig {
   static const String treasury = String.fromEnvironment('ANKORA_TREASURY');
   static const int swapFeeBps = int.fromEnvironment('ANKORA_SWAP_FEE_BPS', defaultValue: 30); // 0.30 %
 
+  /// Testnet test points for the XLM/TINP pool (fixed supply, issuer locked).
+  /// Test only — no value, no promise of any price.
+  static const String tinpCode = 'TINP';
+  static const String tinpIssuer = 'SET_BY_SETUP';
+
   /// XLM kept in the G account so it stays open (base reserve + signers +
   /// trustline) and can pay its own fees.
   static const String gKeepXlm = '3';

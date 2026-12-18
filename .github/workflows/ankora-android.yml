@@ -59,7 +59,7 @@ jobs:
         run: flutter analyze --no-fatal-infos
 
       - name: Unit tests
-        run: flutter test --exclude-tags network
+        run: flutter test --exclude-tags network,setup
 
       - name: Testnet check (real network, G account + swap)
         continue-on-error: true
