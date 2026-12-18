@@ -251,3 +251,95 @@ class _RestorePageState extends State<RestorePage> {
     );
   }
 }
+
+/// One-time fix for v0.2 wallets: passkey + backup key together install
+/// "any one key is enough", so sending works with the fingerprint alone.
+class RepairPage extends StatefulWidget {
+  const RepairPage({super.key, required this.wallet, required this.l});
+
+  final AnkoraWallet wallet;
+  final L10n l;
+
+  @override
+  State<RepairPage> createState() => _RepairPageState();
+}
+
+class _RepairPageState extends State<RepairPage> {
+  final _secret = TextEditingController();
+  bool _show = false;
+  bool _busy = false;
+  String? _msg;
+
+  L10n get l => widget.l;
+
+  @override
+  void dispose() {
+    _secret.clear();
+    _secret.dispose();
+    super.dispose();
+  }
+
+  Future<void> _repair() async {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _busy = true;
+      _msg = null;
+    });
+    try {
+      await widget.wallet.repairWithBackup(_secret.text);
+      _secret.clear();
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      final detail = e is WalletError && e.detail != null ? '\n\n${e.detail}' : '';
+      if (mounted) setState(() => _msg = '${e is WalletError ? l.t(e.key) : l.t('err_network')}$detail');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(l.t('repair_title'))),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Text(l.t('repair_intro')),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _secret,
+              obscureText: !_show,
+              autocorrect: false,
+              enableSuggestions: false,
+              keyboardType: TextInputType.visiblePassword,
+              decoration: InputDecoration(
+                labelText: l.t('kit_secret'),
+                suffixIcon: IconButton(
+                  icon: Icon(_show ? Icons.visibility_off : Icons.visibility),
+                  onPressed: () => setState(() => _show = !_show),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+              onPressed: _busy ? null : _repair,
+              child: Text(l.t('repair_btn')),
+            ),
+            if (_busy) ...[
+              const SizedBox(height: 16),
+              Text(l.t('repairing')),
+              const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
+            ],
+            if (_msg != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: SelectableText(_msg!, style: TextStyle(color: Colors.red.shade300)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

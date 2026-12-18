@@ -125,6 +125,13 @@ class L10n {
     'done': {'hi': 'होम पर जाएँ', 'en': 'Back to home'},
     'recv_c_hint': {'hi': 'यह स्मार्ट वॉलेट का पता है। कुछ exchange C पता नहीं लेते — तब G पता दें।', 'en': 'This is the smart wallet address. Some exchanges do not accept C addresses — use the G address then.'},
     'recv_g_hint': {'hi': 'यह G पता है। पैसा आने के बाद होम पर "स्मार्ट वॉलेट में डालें" दबाएँ।', 'en': 'This is the G address. After money arrives, tap "Move to smart wallet" on the home screen.'},
+    'sec_needs_repair': {'hi': 'इस वॉलेट में अभी हर काम के लिए दोनों चाबियाँ (फ़िंगरप्रिंट + बैकअप चाबी) ज़रूरी हैं, इसलिए भेजना रुक रहा है। एक बार "मरम्मत" कर दें — फिर फ़िंगरप्रिंट अकेले काफ़ी होगा, और बैकअप चाबी अकेले recovery कर सकेगी।', 'en': 'This wallet currently needs BOTH keys (fingerprint + backup key) for everything, so sending fails. Repair it once — then the fingerprint alone is enough, and the backup key alone can recover.'},
+    'repair_title': {'hi': 'वॉलेट की मरम्मत करें', 'en': 'Repair the wallet'},
+    'repair_intro': {'hi': 'काग़ज़ पर लिखी बैकअप चाबी (S…) डालें। फ़ोन फ़िंगरप्रिंट माँगेगा। चाबी सिर्फ़ इसी काम के लिए फ़ोन की memory में रहती है, कहीं भेजी या रखी नहीं जाती।', 'en': 'Enter the backup key (S…) from your paper. The phone will ask for your fingerprint. The key stays in memory for this step only; it is never sent or stored.'},
+    'repair_btn': {'hi': 'फ़िंगरप्रिंट + बैकअप चाबी से मरम्मत करें', 'en': 'Repair with fingerprint + backup key'},
+    'repairing': {'hi': 'मरम्मत हो रही है… (10–20 सेकंड)', 'en': 'Repairing… (10–20 s)'},
+    'err_needs_repair': {'hi': 'इस वॉलेट को एक बार मरम्मत चाहिए — होम पर "वॉलेट की मरम्मत करें" दबाएँ', 'en': 'This wallet needs a one-time repair — tap "Repair the wallet" on the home screen'},
+    'err_repair_other_key': {'hi': 'यह बैकअप चाबी इस वॉलेट की नहीं है', 'en': 'This backup key does not belong to this wallet'},
     'err_self': {'hi': 'अपने ही पते पर नहीं भेज सकते', 'en': 'You cannot send to your own address'},
     'err_cancelled': {'hi': 'आपने रद्द किया', 'en': 'You cancelled'},
     'err_passkey': {

@@ -28,9 +28,14 @@ class WalletError implements Exception {
 }
 
 class KeyCount {
-  KeyCount(this.passkeys, this.backups);
+  KeyCount(this.passkeys, this.backups, {this.needsRepair = false});
   final int passkeys;
   final int backups;
+
+  /// Several keys but no threshold policy: the contract then needs ALL of
+  /// them for every action (v0.2 wallets with a Recovery Kit). Fix once
+  /// with the backup key: [AnkoraWallet.repairWithBackup].
+  final bool needsRepair;
   int get total => passkeys + backups;
 }
 
@@ -169,9 +174,12 @@ class AnkoraWallet {
         decimals: 7, // XLM: skip one network lookup
         // Testnet: straight to Soroban RPC (same path as wallet creation),
         // no extra hop through the relay. Mainnet will use the relay.
-        forceMethod: AnkoraConfig.isTestnet ? OZSubmissionMethod.rpc : null,
+        forceMethod: _method,
       );
-      if (!r.success) throw WalletError('err_send', r.error);
+      if (!r.success) {
+        if ((r.error ?? '').contains('#3002')) throw WalletError('err_needs_repair', r.error);
+        throw WalletError('err_send', r.error);
+      }
       return SendResult(r.hash);
     });
   }
@@ -179,6 +187,69 @@ class AnkoraWallet {
   // ---------------------------------------------------------------------
   // v0.2 — Recovery: key list, second passkey, Recovery Kit, restore
   // ---------------------------------------------------------------------
+
+  /// Testnet: every write goes straight to Soroban RPC (fee paid by the
+  /// public testnet deployer). Mainnet will use the relay.
+  static const OZSubmissionMethod? _method = AnkoraConfig.isTestnet ? OZSubmissionMethod.rpc : null;
+
+  Future<OZParsedContextRule?> _rule0() async {
+    final rules = await _kit.contextRuleManager.listContextRules();
+    return rules.where((r) => r.id == 0).firstOrNull;
+  }
+
+  /// Before a second key is added: install "any 1 key is enough" on the
+  /// default rule, so the passkey alone (or the backup key alone) works.
+  Future<void> _ensureOneOfN() async {
+    final r = await _rule0();
+    if (r == null || r.policies.isNotEmpty) return;
+    if (r.signers.length > 1) throw WalletError('err_needs_repair');
+    final t = await _kit.policyManager.addSimpleThreshold(
+      contextRuleId: 0,
+      policyAddress: AnkoraConfig.thresholdPolicy,
+      threshold: 1,
+      forceMethod: _method,
+    );
+    if (!t.success) throw WalletError('err_send', t.error);
+  }
+
+  /// One-time fix for v0.2 wallets that need ALL keys: the passkey of this
+  /// phone and the backup key (from the paper) sign together to install
+  /// "any 1 key is enough". The secret is used in memory only.
+  Future<void> repairWithBackup(String backupSecret) async {
+    final secret = backupSecret.replaceAll(RegExp(r'\s'), '').toUpperCase();
+    if (!StrKey.isValidStellarSecretSeed(secret)) throw WalletError('err_secret');
+    if (address == null) throw WalletError('err_no_wallet');
+    return _guard(() async {
+      final r = await _rule0();
+      if (r == null) throw WalletError('err_no_wallet');
+      if (r.policies.isNotEmpty) return; // already fine
+      final backupAddress = await _kit.externalSigners.addFromSecret(secret);
+      try {
+        final selected = <OZSelectedSigner>[];
+        for (final sgn in r.signers) {
+          if (sgn is OZDelegatedSigner) {
+            if (sgn.address != backupAddress) throw WalletError('err_repair_other_key');
+            selected.add(OZSelectedSignerWallet(sgn.address));
+          } else if (sgn is OZExternalSigner) {
+            selected.add(OZSelectedSignerPasskey(
+              credentialIdBytes: OZSmartAccountBuilders.getCredentialIdFromSigner(sgn),
+              keyData: sgn.keyData,
+            ));
+          }
+        }
+        final t = await _kit.policyManager.addSimpleThreshold(
+          contextRuleId: 0,
+          policyAddress: AnkoraConfig.thresholdPolicy,
+          threshold: 1,
+          selectedSigners: selected,
+          forceMethod: _method,
+        );
+        if (!t.success) throw WalletError('err_send', t.error);
+      } finally {
+        await _kit.externalSigners.remove(backupAddress);
+      }
+    });
+  }
 
   /// How many passkeys and backup keys protect the wallet (default rule 0).
   Future<KeyCount> keyCount() async {
@@ -195,7 +266,7 @@ class AnkoraWallet {
           passkeys++;
         }
       }
-      return KeyCount(passkeys, backups);
+      return KeyCount(passkeys, backups, needsRepair: rule.policies.isEmpty && rule.signers.length > 1);
     });
   }
 
@@ -203,9 +274,11 @@ class AnkoraWallet {
   /// password manager). Asks the current passkey to approve.
   Future<void> addPasskey(String deviceName) async {
     return _guard(() async {
+      await _ensureOneOfN();
       final r = await _kit.signerManager.addNewPasskeySigner(
         contextRuleId: 0,
         userName: deviceName.trim().isEmpty ? 'Ankora backup device' : deviceName.trim(),
+        forceMethod: _method,
       );
       final tx = r.transactionResult;
       if (!tx.success) throw WalletError('err_send', tx.error);
@@ -231,7 +304,8 @@ class AnkoraWallet {
   Future<void> addBackupKey(String backupAddress) async {
     if (!StrKey.isValidStellarAccountId(backupAddress)) throw WalletError('err_address');
     return _guard(() async {
-      final r = await _kit.signerManager.addDelegated(contextRuleId: 0, address: backupAddress);
+      await _ensureOneOfN();
+      final r = await _kit.signerManager.addDelegated(contextRuleId: 0, address: backupAddress, forceMethod: _method);
       if (!r.success) throw WalletError('err_send', r.error);
     });
   }
@@ -256,6 +330,7 @@ class AnkoraWallet {
           contextRuleId: 0,
           userName: deviceName.trim().isEmpty ? 'Ankora (restored)' : deviceName.trim(),
           selectedSigners: <OZSelectedSigner>[OZSelectedSignerWallet(backupAddress)],
+          forceMethod: _method,
         );
         if (!r.transactionResult.success) throw WalletError('err_restore', r.transactionResult.error);
         // From now on this phone uses its own new passkey.
@@ -330,6 +405,7 @@ class AnkoraWallet {
     } on WebAuthnException catch (e) {
       throw WalletError('err_passkey', e.message);
     } on SmartAccountException catch (e) {
+      if (e.message.contains('#3002')) throw WalletError('err_needs_repair', e.message);
       throw WalletError('err_network', e.message);
     } catch (e) {
       throw WalletError('err_network', e.toString());

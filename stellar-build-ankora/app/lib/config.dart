@@ -40,6 +40,11 @@ class AnkoraConfig {
   static const String nativeToken =
       'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC';
 
+  /// OpenZeppelin stellar-accounts v0.8.0 simple-threshold policy (testnet).
+  /// With threshold 1 on the default rule, ANY one key (passkey OR backup)
+  /// can approve. Without a policy the contract needs ALL signers.
+  static const String thresholdPolicy = 'CAZ2WFUDXGX265LOEARFEOYYUL6F4BYWXZLGUAWZNJY3MRFPNLSZVS4S';
+
   /// Horizon (classic accounts, DEX paths) — used by the plain G account.
   static const String horizonUrl = 'https://horizon-testnet.stellar.org';
 

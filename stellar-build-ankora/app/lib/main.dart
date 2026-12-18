@@ -332,6 +332,17 @@ class _WalletHomeState extends State<WalletHome> {
     return [
       Text(l.t('sec_title'), style: Theme.of(context).textTheme.titleMedium),
       Text(k == null ? '…' : '${l.t('sec_passkeys')}: ${k.passkeys}   ·   ${l.t('sec_backups')}: ${k.backups}'),
+      if (k != null && k.needsRepair) ...[
+        Card(
+          color: Colors.red.shade900,
+          child: Padding(padding: const EdgeInsets.all(10), child: Text(l.t('sec_needs_repair'))),
+        ),
+        FilledButton(
+          onPressed: free ? () => _openPage(RepairPage(wallet: _w, l: l)) : null,
+          child: Text(l.t('repair_title')),
+        ),
+        const SizedBox(height: 6),
+      ],
       if (one)
         Card(
           color: Colors.red.shade900,
