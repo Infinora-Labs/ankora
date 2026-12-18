@@ -10,6 +10,7 @@ import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart';
 
 import 'amounts.dart';
 import 'config.dart';
+import 'submit.dart';
 import 'wallet_error.dart';
 
 /// The assets the wallet trades on testnet.
@@ -102,12 +103,7 @@ class PoolOps {
     }
     final tx = b.build();
     tx.sign(key, net);
-    final r = await sdk.submitTransaction(tx);
-    if (!r.success) {
-      final c = r.extras?.resultCodes;
-      throw WalletError('err_send', '${c?.transactionResultCode} ${c?.operationsResultCodes ?? ''}'.trim());
-    }
-    return r.hash ?? '';
+    return submitAndConfirm(sdk, tx, net);
   }
 
   /// Puts [xlm] XLM and the matching amount of the other asset into the pool

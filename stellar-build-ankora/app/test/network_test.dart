@@ -7,6 +7,7 @@ library;
 import 'package:ankora/chain.dart';
 import 'package:ankora/config.dart';
 import 'package:ankora/g_account.dart';
+import 'package:ankora/pools.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart';
 
@@ -48,11 +49,11 @@ void main() {
     );
     print('RECOVERY OK: new device key works, old key refused');
 
-    final q = await ops.quote(xlmToUsdc: true, amount: '10');
+    final q = await ops.quote(from: Assets.xlm, to: Assets.usdc, amount: '10');
     print('SWAP QUOTE 10 XLM → USDC: ${q?.receive ?? 'no path on testnet right now'}');
     if (q != null) {
       sw = Stopwatch()..start();
-      await ops.swap(key: device, account: a.accountId, xlmToUsdc: true, amount: '10');
+      await GOps(treasury: '').swap(key: device, account: a.accountId, from: Assets.xlm, to: Assets.usdc, amount: '10');
       print('TIMING swap: ${sw.elapsedMilliseconds} ms');
       final bal = await ops.balances(a.accountId);
       print('After swap: ${bal.xlm} XLM, ${bal.usdc} USDC');
@@ -61,13 +62,39 @@ void main() {
       final t = KeyPair.random();
       await ops.openTestAccount(t.accountId);
       final feeOps = GOps(treasury: t.accountId, feeBps: 50);
-      final fq = await feeOps.quote(xlmToUsdc: true, amount: '10');
+      final fq = await feeOps.quote(from: Assets.xlm, to: Assets.usdc, amount: '10');
       print('FEE QUOTE: fee ${fq?.fee} XLM, swapped ${fq?.swapped}, receive ${fq?.receive}');
       final before = double.parse((await ops.balances(t.accountId)).xlm);
-      await feeOps.swap(key: device, account: a.accountId, xlmToUsdc: true, amount: '10');
+      await feeOps.swap(key: device, account: a.accountId, from: Assets.xlm, to: Assets.usdc, amount: '10');
       final after = double.parse((await ops.balances(t.accountId)).xlm);
       print('TREASURY got ${(after - before).toStringAsFixed(7)} XLM');
       expect(after - before, closeTo(0.05, 0.0000001));
+
+      // TINP pool: XLM → TINP (adds the trustline), then TINP → XLM (fee from XLM received)
+      sw = Stopwatch()..start();
+      await feeOps.swap(key: device, account: a.accountId, from: Assets.xlm, to: Assets.tinp, amount: '20');
+      final tb = await ops.balances(a.accountId);
+      print('TIMING swap XLM→TINP: ${sw.elapsedMilliseconds} ms, got ${tb.tinp} TINP');
+      final t1 = double.parse((await ops.balances(t.accountId)).xlm);
+      final tq = await feeOps.quote(from: Assets.tinp, to: Assets.xlm, amount: '50');
+      print('QUOTE 50 TINP → ${tq?.receive} XLM (fee ${tq?.fee} XLM)');
+      await feeOps.swap(key: device, account: a.accountId, from: Assets.tinp, to: Assets.xlm, amount: '50');
+      final t2 = double.parse((await ops.balances(t.accountId)).xlm);
+      print('TREASURY got ${(t2 - t1).toStringAsFixed(7)} XLM from TINP→XLM');
+      expect(t2 - t1, greaterThan(0));
+
+      // pool deposit + withdraw from the G account
+      final pops = PoolOps(sdk: ops.sdk);
+      var pool = await pops.load(Assets.tinp);
+      await pops.deposit(key: device, account: a.accountId, pool: pool, xlm: '2');
+      pool = await pops.load(Assets.tinp);
+      final pos = await pops.position(a.accountId, pool);
+      print('POOL position: ${pos.shares} shares = ${pos.valueA} XLM + ${pos.valueB} TINP');
+      expect(pos.valueA, closeTo(2, 0.05));
+      await pops.withdraw(key: device, account: a.accountId, pool: pool, percent: 100);
+      final pos2 = await pops.position(a.accountId, await pops.load(Assets.tinp));
+      print('POOL after withdraw: ${pos2.shares} shares');
+      expect(pos2.shares, 0);
     }
   });
 

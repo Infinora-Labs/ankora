@@ -9,8 +9,11 @@ import 'config.dart';
 import 'g_account.dart';
 import 'i18n.dart';
 import 'pages.dart';
+import 'pool_page.dart';
 import 'recovery_ui.dart';
+import 'notifications.dart';
 import 'tokens_store.dart';
+import 'wallet_registry.dart';
 import 'ui_common.dart';
 import 'wallet.dart';
 
@@ -65,8 +68,11 @@ class _WalletHomeState extends State<WalletHome> {
   late final AnkoraWallet _w = AnkoraWallet.create();
   late final GAccount _g = GAccount(gate: () => _w.confirmRecent(GAccount.challenge()));
   final _name = TextEditingController();
+  final WalletRegistry _reg = WalletRegistry();
+  final Notifs _notifs = Notifs();
 
   bool _starting = true;
+  bool _adding = false; // showing "new / open wallet" while another is open
   String? _busy; // i18n key of the running step
   BigInt? _balance;
   GBalances? _gBal;
@@ -80,12 +86,31 @@ class _WalletHomeState extends State<WalletHome> {
   @override
   void initState() {
     super.initState();
-    _w.restore().then((ok) async {
-      if (ok) await _useWallet();
-      if (!mounted) return;
-      setState(() => _starting = false);
-      if (ok) _refresh();
-    });
+    _start();
+  }
+
+  Future<void> _start() async {
+    await Future.wait([_reg.load(), _notifs.load()]);
+    var ok = await _w.restore();
+    if (ok) {
+      final c = _w.address!;
+      final cred = _w.credentialId;
+      // v0.5 → v0.6: the wallet that was open becomes "Wallet 1"
+      if (cred != null && _reg.wallets.every((e) => e.contractId != c)) {
+        await _reg.add(contractId: c, credentialId: cred, name: _reg.nextName(l.t('wallet')));
+      }
+      final want = _reg.current;
+      if (want != null && want.contractId != c) {
+        try {
+          await _w.switchTo(contractId: want.contractId, credentialId: want.credentialId);
+        } catch (_) {/* stay on the restored one */}
+      }
+      await _reg.setActive(_w.address);
+      await _useWallet();
+    }
+    if (!mounted) return;
+    setState(() => _starting = false);
+    if (ok) _refresh();
   }
 
   @override
@@ -104,6 +129,126 @@ class _WalletHomeState extends State<WalletHome> {
     } finally {
       if (mounted) setState(() => _busy = null);
     }
+  }
+
+  void _resetView() {
+    _balance = null;
+    _gBal = null;
+    _keys = null;
+  }
+
+  /// Switch to a saved wallet (no prompt; fingerprint comes when signing).
+  /// After "lock" the fingerprint is asked first.
+  Future<void> _switch(WalletEntry e, {bool askFingerprint = false}) async {
+    await _run('switching', () async {
+      if (askFingerprint) await _w.confirmWithPasskey(GAccount.challenge());
+      await _w.switchTo(contractId: e.contractId, credentialId: e.credentialId);
+      await _reg.setActive(e.contractId);
+      _adding = false;
+      _resetView();
+      await _useWallet();
+      await _refresh();
+    });
+  }
+
+  Future<void> _walletSheet() async {
+    final t = Theme.of(context).textTheme;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(12), children: [
+          Text(l.t('my_wallets'), style: t.titleMedium),
+          const SizedBox(height: 6),
+          for (final e in _reg.wallets)
+            ListTile(
+              leading: Icon(e.contractId == _w.address ? Icons.check_circle : Icons.account_balance_wallet_outlined,
+                  color: e.contractId == _w.address ? okGreen : null),
+              title: Text(e.name),
+              subtitle: Text('${e.contractId.substring(0, 6)}…${e.contractId.substring(e.contractId.length - 6)}',
+                  style: const TextStyle(fontFamily: 'monospace')),
+              trailing: IconButton(
+                icon: const Icon(Icons.edit, size: 20),
+                tooltip: l.t('rename'),
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await _rename(e);
+                },
+              ),
+              onTap: () {
+                Navigator.pop(ctx);
+                if (e.contractId != _w.address) _switch(e, askFingerprint: !_w.isConnected);
+              },
+            ),
+          const Divider(),
+          if (_reg.wallets.length < WalletRegistry.maxWallets)
+            ListTile(
+              leading: const Icon(Icons.add_circle_outline, color: okGreen),
+              title: Text(l.t('new_wallet')),
+              subtitle: Text(l.t('new_wallet_hint')),
+              onTap: () {
+                Navigator.pop(ctx);
+                setState(() => _adding = true);
+              },
+            ),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _rename(WalletEntry e) async {
+    final ctl = TextEditingController(text: e.name);
+    final v = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l.t('rename')),
+        content: TextField(controller: ctl, maxLength: 30, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l.t('cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, ctl.text), child: Text(l.t('ok'))),
+        ],
+      ),
+    );
+    ctl.dispose();
+    if (v == null) return;
+    await _reg.rename(e.contractId, v);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _bell() async {
+    final t = Theme.of(context).textTheme;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.7,
+          child: Column(children: [
+            Padding(padding: const EdgeInsets.all(12), child: Text(l.t('notifs'), style: t.titleMedium)),
+            Expanded(
+              child: _notifs.items.isEmpty
+                  ? Center(child: Text(l.t('notifs_empty')))
+                  : ListView(children: [
+                      for (final n in _notifs.items)
+                        ListTile(
+                          leading: Icon(
+                            switch (n.kind) { 'in' => Icons.south_west, 'out' => Icons.north_east, 'warn' => Icons.warning_amber, _ => Icons.info_outline },
+                            color: switch (n.kind) { 'in' => okGreen, 'out' => sentRed, 'warn' => Colors.amber, _ => null },
+                          ),
+                          title: Text(n.text),
+                          subtitle: Text('${n.time.day.toString().padLeft(2, '0')}/${n.time.month.toString().padLeft(2, '0')} '
+                              '${n.time.hour.toString().padLeft(2, '0')}:${n.time.minute.toString().padLeft(2, '0')}'),
+                        ),
+                    ]),
+            ),
+            Text(l.t('notifs_note'), style: t.bodySmall, textAlign: TextAlign.center),
+            const SizedBox(height: 8),
+          ]),
+        ),
+      ),
+    );
+    await _notifs.markSeen();
+    if (mounted) setState(() {});
   }
 
   /// Load the G account and tokens that belong to the open smart wallet.
@@ -139,6 +284,37 @@ class _WalletHomeState extends State<WalletHome> {
         if (mounted) setState(() => _keys = k);
       }).catchError((Object _) {/* shown as "…" */}),
     ]);
+    await _notify();
+  }
+
+  /// Turns balance changes into 🔔 entries (and a daily backup reminder).
+  Future<void> _notify() async {
+    final c = _w.address;
+    if (c == null) return;
+    final name = _reg.current?.name ?? '';
+    final b = _balance;
+    if (b != null) {
+      final d = await Notifs.balanceChange('C:$c', b);
+      if (d != null && d != BigInt.zero) {
+        final up = d > BigInt.zero;
+        await _notifs.add('${up ? l.t('n_in') : l.t('n_out')} ${up ? '+' : '−'}${formatStroops(d.abs())} XLM · $name (C)',
+            kind: up ? 'in' : 'out');
+      }
+    }
+    final g = _gBal;
+    if (g != null && _g.id != null) {
+      final d = await Notifs.balanceChange('G:${_g.id}', toStroops(g.xlm));
+      if (d != null && d.abs() > BigInt.from(1000000)) {
+        final up = d > BigInt.zero;
+        await _notifs.add('${up ? l.t('n_in') : l.t('n_out')} ${up ? '+' : '−'}${formatStroops(d.abs())} XLM · $name (G)',
+            kind: up ? 'in' : 'out');
+      }
+    }
+    final k = _keys;
+    if (k != null && k.total < 2 && await Notifs.daily('backup_$c')) {
+      await _notifs.add('${l.t('n_backup')} · $name', kind: 'warn');
+    }
+    if (mounted) setState(() {});
   }
 
   Future<void> _openPage(Widget page) async {
@@ -152,14 +328,41 @@ class _WalletHomeState extends State<WalletHome> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        toolbarHeight: 72,
-        title: Column(mainAxisSize: MainAxisSize.min, children: [
-          Image.asset('assets/logo.png', width: 40, height: 40),
-          const SizedBox(height: 2),
-          Text(l.t('app'), style: const TextStyle(fontSize: 12, letterSpacing: 0.5)),
-        ]),
-        centerTitle: true,
-        actions: [TextButton(onPressed: widget.onLang, child: Text(l.t('lang')))],
+        toolbarHeight: 64,
+        leadingWidth: 76,
+        leading: Padding(
+          padding: const EdgeInsets.only(left: 12),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Image.asset('assets/logo.png', width: 34, height: 34),
+            Text(l.t('app'), style: const TextStyle(fontSize: 10, letterSpacing: 0.4)),
+          ]),
+        ),
+        titleSpacing: 0,
+        title: _reg.wallets.isEmpty
+            ? null
+            : TextButton.icon(
+                onPressed: _busy == null ? _walletSheet : null,
+                icon: const Icon(Icons.account_balance_wallet_outlined, size: 20),
+                label: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Flexible(
+                    child: Text(_w.isConnected ? (_reg.current?.name ?? l.t('wallet')) : l.t('my_wallets'),
+                        overflow: TextOverflow.ellipsis),
+                  ),
+                  const Icon(Icons.arrow_drop_down),
+                ]),
+              ),
+        actions: [
+          IconButton(
+            tooltip: l.t('notifs'),
+            onPressed: _bell,
+            icon: Badge(
+              isLabelVisible: _notifs.unread > 0,
+              label: Text('${_notifs.unread}'),
+              child: const Icon(Icons.notifications_none),
+            ),
+          ),
+          TextButton(onPressed: widget.onLang, child: Text(l.t('lang'))),
+        ],
       ),
       body: SafeArea(
         child: _starting
@@ -191,7 +394,7 @@ class _WalletHomeState extends State<WalletHome> {
                         ),
                       ),
                     const SizedBox(height: 8),
-                    if (!_w.isConnected) ..._welcome() else ..._wallet(),
+                    if (!_w.isConnected || _adding) ..._welcome() else ..._wallet(),
                   ],
                 ),
               ),
@@ -200,17 +403,50 @@ class _WalletHomeState extends State<WalletHome> {
   }
 
   List<Widget> _welcome() => [
+        if (_adding)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.arrow_back),
+              label: Text(l.t('back_to_wallet')),
+              onPressed: () => setState(() => _adding = false),
+            ),
+          ),
+        if (!_w.isConnected && _reg.wallets.isNotEmpty) ...[
+          Text(l.t('my_wallets'), style: Theme.of(context).textTheme.titleMedium),
+          for (final e in _reg.wallets)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.account_balance_wallet_outlined),
+                title: Text(e.name),
+                subtitle: Text('${e.contractId.substring(0, 6)}…${e.contractId.substring(e.contractId.length - 6)}'),
+                trailing: const Icon(Icons.fingerprint),
+                onTap: _busy == null ? () => _switch(e, askFingerprint: true) : null,
+              ),
+            ),
+          const Divider(height: 28),
+        ],
         Text(l.t('tagline'), style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 20),
-        TextField(controller: _name, maxLength: 40, decoration: InputDecoration(labelText: l.t('name'))),
+        TextField(
+          controller: _name,
+          maxLength: 30,
+          decoration: InputDecoration(labelText: l.t('name'), hintText: _reg.nextName(l.t('wallet'))),
+        ),
         const SizedBox(height: 8),
         FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
           onPressed: _busy != null
               ? null
               : () => _run('creating', () async {
-                    await _w.createWallet(_name.text);
+                    final name = _name.text.trim().isEmpty ? _reg.nextName(l.t('wallet')) : _name.text.trim();
+                    final c = await _w.createWallet(name);
+                    await _reg.add(contractId: c, credentialId: _w.credentialId ?? '', name: name);
+                    _name.clear();
+                    _adding = false;
+                    _resetView();
                     await _useWallet();
+                    await _notifs.add('${l.t('n_created')}: $name', kind: 'info');
                     await _refresh();
                   }),
           child: Text(l.t('create')),
@@ -221,7 +457,10 @@ class _WalletHomeState extends State<WalletHome> {
           onPressed: _busy != null
               ? null
               : () => _run('opening', () async {
-                    await _w.openWallet();
+                    final c = await _w.openWallet();
+                    await _reg.add(contractId: c, credentialId: _w.credentialId ?? '', name: _reg.nextName(l.t('wallet')));
+                    _adding = false;
+                    _resetView();
                     await _useWallet();
                     await _refresh();
                   }),
@@ -366,14 +605,23 @@ class _WalletHomeState extends State<WalletHome> {
           padding: const EdgeInsets.all(16),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(l.t('g_title'), style: t.labelLarge),
-            Text('${b?.xlm ?? '…'} XLM${b?.usdc == null ? '' : '   ·   ${b!.usdc} USDC'}', style: t.titleLarge),
+            Text('${b?.xlm ?? '…'} XLM', style: t.titleLarge),
+            if (b?.usdc != null) Text('${b!.usdc} USDC', style: t.titleMedium),
+            if (b?.tinp != null) Text('${b!.tinp} TINP', style: t.titleMedium),
             AddressLine(address: gid, l: l),
             Text(l.t('g_warn'), style: t.bodySmall),
             const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: free ? _moveToC : null,
-              child: Text(l.t('g_move')),
-            ),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              OutlinedButton(
+                onPressed: free ? _moveToC : null,
+                child: Text(l.t('g_move')),
+              ),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.water_drop_outlined, size: 18),
+                onPressed: free ? () => _openPage(PoolPage(l: l, g: _g)) : null,
+                label: Text(l.t('pool')),
+              ),
+            ]),
           ]),
         ),
       ),

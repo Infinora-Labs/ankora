@@ -20,13 +20,16 @@ import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart';
 
 import 'amounts.dart';
 import 'config.dart';
+import 'pools.dart' show Assets;
+import 'submit.dart';
 import 'wallet.dart' show SendResult, WalletError;
 
 /// Balances of the G account (decimal text, as Horizon gives them).
 class GBalances {
-  GBalances(this.xlm, this.usdc);
+  GBalances(this.xlm, this.usdc, [this.tinp]);
   final String xlm;
   final String? usdc; // null = no USDC trustline yet
+  final String? tinp; // testnet test points
 }
 
 /// Network work for a G account. No storage and no UI, so CI can test it
@@ -52,17 +55,6 @@ class GOps {
 
   bool get feeOn => treasury.isNotEmpty && feeBps > 0;
 
-  /// Splits [amount] into (fee, rest) — 7 decimals, fee rounded down.
-  ({String fee, String rest}) _split(String amount) {
-    final total = toStroops(amount);
-    final fee = feeOn ? total * BigInt.from(feeBps) ~/ BigInt.from(10000) : BigInt.zero;
-    String f(BigInt v) => (v / BigInt.from(10000000)).toStringAsFixed(7);
-    return (fee: f(fee), rest: f(total - fee));
-  }
-  Network get net => Network.TESTNET;
-
-  Asset get usdc => Asset.createNonNativeAsset(AnkoraConfig.usdcCode, AnkoraConfig.usdcIssuer);
-
   /// The account, or null when it does not exist (yet).
   Future<AccountResponse?> load(String id) async {
     try {
@@ -78,11 +70,13 @@ class GOps {
     if (a == null) return GBalances('0', null);
     String xlm = '0';
     String? usdc;
+    String? tinp;
     for (final b in a.balances) {
       if (b.assetType == 'native') xlm = b.balance;
       if (b.assetCode == AnkoraConfig.usdcCode && b.assetIssuer == AnkoraConfig.usdcIssuer) usdc = b.balance;
+      if (b.assetCode == AnkoraConfig.tinpCode && b.assetIssuer == AnkoraConfig.tinpIssuer) tinp = b.balance;
     }
-    return GBalances(xlm, usdc);
+    return GBalances(xlm, usdc, tinp);
   }
 
   /// Testnet only: open a new G account with Friendbot test XLM.
@@ -107,12 +101,7 @@ class GOps {
     for (final k in signers) {
       tx.sign(k, net);
     }
-    final r = await sdk.submitTransaction(tx);
-    if (!r.success) {
-      final c = r.extras?.resultCodes;
-      throw WalletError('err_send', '${c?.transactionResultCode} ${c?.operationsResultCodes ?? ''}'.trim());
-    }
-    return r.hash ?? '';
+    return submitAndConfirm(sdk, tx, net);
   }
 
   /// Adds [signerId] (a G public key) as a signer of [account].
@@ -131,7 +120,7 @@ class GOps {
 
   /// G → G with a classic payment; G → C with the XLM token contract.
   Future<String> sendXlm({required KeyPair key, required String from, required String to, required String amount}) {
-    if (StrKey.isValidContractId(to)) {
+    if (StrKey.isValidContractId(to) || StrKey.isValidMuxedContractId(to)) {
       return sacTransfer(key: key, from: from, to: to, stroops: toStroops(amount));
     }
     return _submit(from, [PaymentOperationBuilder(to, Asset.NATIVE, amount.trim()).build()], [key]);
@@ -181,48 +170,61 @@ class GOps {
     return hash;
   }
 
-  /// Swap quote after the Ankora fee, or null when the DEX has no path.
-  Future<SwapQuote?> quote({required bool xlmToUsdc, required String amount}) async {
-    final from = xlmToUsdc ? Asset.NATIVE : usdc;
-    final to = xlmToUsdc ? usdc : Asset.NATIVE;
-    final parts = _split(amount);
-    final page = await sdk.strictSendPaths.sourceAsset(from).sourceAmount(parts.rest).destinationAssets([to]).execute();
+  /// Ankora fee is always taken in XLM (one asset in the treasury, no extra
+  /// trustlines): from the amount when you give XLM, or from what you get
+  /// when you receive XLM. Pairs are XLM ↔ USDC and XLM ↔ TINP.
+  BigInt _fee(BigInt xlmStroops) => feeOn ? xlmStroops * BigInt.from(feeBps) ~/ BigInt.from(10000) : BigInt.zero;
+  static String _dec(BigInt v) => (v / BigInt.from(10000000)).toStringAsFixed(7);
+
+  Future<PathResponse?> _best(Asset from, String amount, Asset to) async {
+    final page = await sdk.strictSendPaths.sourceAsset(from).sourceAmount(amount).destinationAssets([to]).execute();
     if (page.records.isEmpty) return null;
     var best = page.records.first;
     for (final p in page.records) {
       if (double.parse(p.destinationAmount) > double.parse(best.destinationAmount)) best = p;
     }
-    return SwapQuote(receive: best.destinationAmount, fee: parts.fee, swapped: parts.rest);
+    return best;
   }
 
-  /// Swap prototype on the Stellar DEX (path payment to itself, 1% slippage).
-  /// Adds the USDC trustline in the same transaction when it is missing.
-  Future<String> swap({
-    required KeyPair key,
-    required String account,
-    required bool xlmToUsdc,
-    required String amount,
-  }) async {
+  /// Swap quote after the Ankora fee, or null when the DEX has no path.
+  Future<SwapQuote?> quote({required Asset from, required Asset to, required String amount}) async {
+    final total = toStroops(amount);
+    if (from is AssetTypeNative) {
+      final fee = _fee(total);
+      final rest = _dec(total - fee);
+      final best = await _best(from, rest, to);
+      if (best == null) return null;
+      return SwapQuote(receive: best.destinationAmount, fee: _dec(fee), swapped: rest);
+    }
+    final best = await _best(from, _dec(total), to);
+    if (best == null) return null;
+    final got = toStroops(best.destinationAmount);
+    final fee = _fee(got);
+    return SwapQuote(receive: _dec(got - fee), fee: _dec(fee), swapped: _dec(total));
+  }
+
+  /// Swap on the Stellar DEX / AMM pools (path payment to itself, 1 %
+  /// slippage) + the Ankora fee to the treasury, all in ONE transaction.
+  /// Adds the trustline for what you receive when it is missing.
+  Future<String> swap({required KeyPair key, required String account, required Asset from, required Asset to, required String amount}) async {
     final acc = await load(account);
     if (acc == null) throw WalletError('err_no_account');
-    final from = xlmToUsdc ? Asset.NATIVE : usdc;
-    final to = xlmToUsdc ? usdc : Asset.NATIVE;
-    final parts = _split(amount);
-    final page = await sdk.strictSendPaths.sourceAsset(from).sourceAmount(parts.rest).destinationAssets([to]).execute();
-    if (page.records.isEmpty) throw WalletError('err_no_path');
-    var best = page.records.first;
-    for (final p in page.records) {
-      if (double.parse(p.destinationAmount) > double.parse(best.destinationAmount)) best = p;
-    }
-    final minOut = (double.parse(best.destinationAmount) * 0.99).toStringAsFixed(7);
-    final hasTrust = acc.balances.any(
-      (b) => b.assetCode == AnkoraConfig.usdcCode && b.assetIssuer == AnkoraConfig.usdcIssuer,
-    );
+    final total = toStroops(amount);
+    final giveXlm = from is AssetTypeNative;
+    final fee = giveXlm ? _fee(total) : BigInt.zero;
+    final sendAmount = _dec(total - fee);
+    final best = await _best(from, sendAmount, to);
+    if (best == null) throw WalletError('err_no_path');
+    final got = toStroops(best.destinationAmount);
+    final minOut = got * BigInt.from(99) ~/ BigInt.from(100);
+    final feeOut = giveXlm ? BigInt.zero : _fee(minOut); // XLM received → fee from it
+    final needLine = to is AssetTypeCreditAlphaNum &&
+        !acc.balances.any((b) => b.assetCode == to.code && b.assetIssuer == to.issuerId);
     return _submit(account, [
-      if (!hasTrust) ChangeTrustOperationBuilder(usdc, ChangeTrustOperationBuilder.MAX_LIMIT).build(),
-      // Ankora fee to the Infinora treasury, in the same transaction.
-      if (feeOn && toStroops(parts.fee) > BigInt.zero) PaymentOperationBuilder(treasury, from, parts.fee).build(),
-      PathPaymentStrictSendOperationBuilder(from, parts.rest, account, to, minOut).setPath(best.path).build(),
+      if (needLine) ChangeTrustOperationBuilder(to, ChangeTrustOperationBuilder.MAX_LIMIT).build(),
+      if (fee > BigInt.zero) PaymentOperationBuilder(treasury, Asset.NATIVE, _dec(fee)).build(),
+      PathPaymentStrictSendOperationBuilder(from, sendAmount, account, to, _dec(minOut)).setPath(best.path).build(),
+      if (feeOut > BigInt.zero) PaymentOperationBuilder(treasury, Asset.NATIVE, _dec(feeOut)).build(),
     ], [key]);
   }
 
@@ -338,13 +340,21 @@ class GAccount {
     return SendResult(hash, networkMs: sw.elapsedMilliseconds);
   }
 
-  Future<SendResult> swap({required bool xlmToUsdc, required String amount}) async {
+  Future<SendResult> swap({required Asset from, required Asset to, required String amount}) async {
     final me = id;
     if (me == null) throw WalletError('err_no_wallet');
     final key = await _unlock();
     final sw = Stopwatch()..start();
-    final hash = await ops.swap(key: key, account: me, xlmToUsdc: xlmToUsdc, amount: amount);
+    final hash = await ops.swap(key: key, account: me, from: from, to: to, amount: amount);
     return SendResult(hash, networkMs: sw.elapsedMilliseconds);
+  }
+
+  /// Runs [job] with the G key after the fingerprint (used by the Pool page).
+  Future<T> withKey<T>(Future<T> Function(KeyPair key, String account) job) async {
+    final me = id;
+    if (me == null) throw WalletError('err_no_wallet');
+    final key = await _unlock();
+    return job(key, me);
   }
 
   /// Recovery Kit step: the new backup key also guards the G account.

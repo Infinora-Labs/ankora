@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart' show Asset;
 
 import 'amounts.dart';
 import 'chain.dart';
 import 'g_account.dart';
 import 'i18n.dart';
+import 'pools.dart' show Assets;
 import 'ui_common.dart';
 import 'wallet.dart';
 
@@ -228,7 +230,7 @@ class _SendPageState extends State<SendPage> {
 /// Finds a Stellar address (G… or C…) inside scanned/pasted text, e.g.
 /// "web+stellar:pay?destination=G…" or a bare address.
 String? extractAddress(String text) {
-  final m = RegExp(r'[GC][A-Z2-7]{55}').firstMatch(text.toUpperCase());
+  final m = RegExp(r'[GCW][A-Z2-7]{55,68}').firstMatch(text.toUpperCase());
   final a = m?.group(0);
   if (a == null) return null;
   return AnkoraWallet.isValidRecipient(a) ? a : null;
@@ -354,7 +356,9 @@ class SwapPage extends StatefulWidget {
 
 class _SwapPageState extends State<SwapPage> {
   final _amount = TextEditingController();
-  bool _xlmToUsdc = true;
+  // pairs: XLM ↔ USDC, XLM ↔ TINP
+  String _other = 'USDC';
+  bool _giveXlm = true;
   bool _busy = false;
   bool _done = false;
   String? _quote;
@@ -370,8 +374,16 @@ class _SwapPageState extends State<SwapPage> {
     super.dispose();
   }
 
-  String get _fromCode => _xlmToUsdc ? 'XLM' : 'USDC';
-  String get _toCode => _xlmToUsdc ? 'USDC' : 'XLM';
+  Asset get _otherAsset => _other == 'USDC' ? Assets.usdc : Assets.tinp;
+  Asset get _from => _giveXlm ? Assets.xlm : _otherAsset;
+  Asset get _to => _giveXlm ? _otherAsset : Assets.xlm;
+  String get _fromCode => _giveXlm ? 'XLM' : _other;
+  String get _toCode => _giveXlm ? _other : 'XLM';
+
+  void _changed() => setState(() {
+        _quote = null;
+        _quoteWarn = false;
+      });
 
   Future<void> _getQuote() async {
     FocusScope.of(context).unfocus();
@@ -385,27 +397,29 @@ class _SwapPageState extends State<SwapPage> {
       _quote = null;
     });
     try {
-      final q = await widget.g.ops.quote(xlmToUsdc: _xlmToUsdc, amount: _amount.text);
-      final p = await Prices.fetch();
+      final q = await widget.g.ops.quote(from: _from, to: _to, amount: _amount.text);
+      final p = _other == 'USDC' ? await Prices.fetch() : null; // TINP has no market price
       if (!mounted) return;
       if (q == null) {
         setState(() => _quote = l.t('err_no_path'));
         return;
       }
-      final rate = double.parse(q.receive) / double.parse(q.swapped); // to per from
-      String market = '';
+      final rate = double.parse(q.receive) / double.parse(q.swapped);
+      var market = '';
       var warn = false;
       if (p != null && p.xlmUsd > 0) {
-        final m = _xlmToUsdc ? p.xlmUsd : 1 / p.xlmUsd; // USDC ≈ 1 USD
+        final m = _giveXlm ? p.xlmUsd : 1 / p.xlmUsd; // USDC ≈ 1 USD
         final diff = (rate - m) / m * 100;
         warn = diff.abs() > 5;
         market = '\n${l.t('market_rate')}: 1 $_fromCode ≈ ${m.toStringAsFixed(4)} $_toCode · ${l.t('diff')} ${diff >= 0 ? '+' : ''}${diff.toStringAsFixed(1)}%';
       }
+      final ops = widget.g.ops;
       setState(() {
         _quoteWarn = warn;
         _quote = '≈ ${q.receive} $_toCode\n'
             '1 $_fromCode = ${rate.toStringAsFixed(4)} $_toCode$market\n'
-            '${l.t('ankora_fee')}: ${widget.g.ops.feeOn ? '${q.fee} $_fromCode (${(widget.g.ops.feeBps / 100).toStringAsFixed(2)}%)' : l.t('fee_off')}';
+            '${l.t('ankora_fee')}: ${ops.feeOn ? '${q.fee} XLM (${(ops.feeBps / 100).toStringAsFixed(2)}%) → ${l.t('treasury')}' : '0'}\n'
+            '${l.t('pool_fee_note')}';
       });
     } catch (e) {
       if (mounted) await showWalletError(context, l, e);
@@ -427,7 +441,7 @@ class _SwapPageState extends State<SwapPage> {
     });
     final sw = Stopwatch()..start();
     try {
-      final r = await widget.g.swap(xlmToUsdc: _xlmToUsdc, amount: _amount.text);
+      final r = await widget.g.swap(from: _from, to: _to, amount: _amount.text);
       sw.stop();
       if (mounted) {
         setState(() {
@@ -447,58 +461,83 @@ class _SwapPageState extends State<SwapPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(l.t('swap')),
-        leading: BackButton(onPressed: _busy ? null : () => Navigator.pop(context, _done)),
-      ),
-      body: SafeArea(
-        child: ListView(padding: const EdgeInsets.all(20), children: [
-          Card(
-            color: Colors.blueGrey.shade800,
-            child: Padding(padding: const EdgeInsets.all(10), child: Text(l.t('swap_proto'))),
-          ),
-          const SizedBox(height: 12),
-          if (!widget.g.exists)
-            Text(l.t('g_need'))
-          else ...[
-            SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: true, label: Text('XLM → USDC')),
-                ButtonSegment(value: false, label: Text('USDC → XLM')),
-              ],
-              selected: {_xlmToUsdc},
-              onSelectionChanged: _busy
-                  ? null
-                  : (s) => setState(() {
-                        _xlmToUsdc = s.first;
-                        _quote = null;
-                      }),
+    final ops = widget.g.ops;
+    return PopScope(
+      canPop: !_busy,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(l.t('swap')),
+          leading: BackButton(onPressed: _busy ? null : () => Navigator.pop(context, _done)),
+        ),
+        body: SafeArea(
+          child: ListView(padding: const EdgeInsets.all(20), children: [
+            Card(
+              color: const Color(0xFF15303A),
+              child: Padding(padding: const EdgeInsets.all(10), child: Text(l.t('swap_proto'))),
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: _amount,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(labelText: '${l.t('how_much')} $_fromCode'),
-              onChanged: (_) => setState(() => _quote = null),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton(onPressed: _busy ? null : _getQuote, child: Text(l.t('quote'))),
-            if (_quote != null) Padding(padding: const EdgeInsets.all(8), child: Text(_quote!, style: Theme.of(context).textTheme.bodyLarge)),
-            if (_quoteWarn)
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: const Color(0xFF3A1D1D), borderRadius: BorderRadius.circular(8)),
-                child: Text(l.t('rate_warn'), style: const TextStyle(color: Color(0xFFFFB4B4))),
+            if (!widget.g.exists)
+              Text(l.t('g_need'))
+            else ...[
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'USDC', label: Text('XLM / USDC')),
+                  ButtonSegment(value: 'TINP', label: Text('XLM / TINP')),
+                ],
+                selected: {_other},
+                onSelectionChanged: _busy
+                    ? null
+                    : (v) {
+                        _other = v.first;
+                        _changed();
+                      },
               ),
-            const SizedBox(height: 8),
-            busyButton(busy: _busy, label: l.t('swap_btn'), busyLabel: l.t('swapping'), onPressed: _swap),
-            if (_result != null) ...[
-              const SizedBox(height: 16),
-              TxResultCard(l: l, title: l.t('swapped'), hash: _result!.hash, totalMs: _totalMs, networkMs: _result!.networkMs),
+              const SizedBox(height: 8),
+              SegmentedButton<bool>(
+                segments: [
+                  ButtonSegment(value: true, label: Text('XLM → $_other')),
+                  ButtonSegment(value: false, label: Text('$_other → XLM')),
+                ],
+                selected: {_giveXlm},
+                onSelectionChanged: _busy
+                    ? null
+                    : (v) {
+                        _giveXlm = v.first;
+                        _changed();
+                      },
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _amount,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(labelText: '${l.t('how_much')} $_fromCode'),
+                onChanged: (_) => _changed(),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                ops.feeOn
+                    ? '${l.t('ankora_fee')}: ${(ops.feeBps / 100).toStringAsFixed(2)}% (XLM) → ${l.t('treasury')} ${ops.treasury.substring(0, 4)}…${ops.treasury.substring(ops.treasury.length - 4)}'
+                    : '${l.t('ankora_fee')}: 0',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton(onPressed: _busy ? null : _getQuote, child: Text(l.t('quote'))),
+              if (_quote != null) Padding(padding: const EdgeInsets.all(8), child: Text(_quote!, style: Theme.of(context).textTheme.bodyLarge)),
+              if (_quoteWarn)
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(color: const Color(0xFF3A1D1D), borderRadius: BorderRadius.circular(8)),
+                  child: Text(l.t('rate_warn'), style: const TextStyle(color: Color(0xFFFFB4B4))),
+                ),
+              const SizedBox(height: 8),
+              busyButton(busy: _busy, label: l.t('swap_btn'), busyLabel: l.t('swapping'), onPressed: _swap),
+              if (_result != null) ...[
+                const SizedBox(height: 16),
+                TxResultCard(l: l, title: l.t('swapped'), hash: _result!.hash, totalMs: _totalMs, networkMs: _result!.networkMs),
+              ],
             ],
-          ],
-        ]),
+          ]),
+        ),
       ),
     );
   }

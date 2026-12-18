@@ -74,6 +74,19 @@ class AnkoraWallet {
   bool get isConnected => _kit.isConnected;
   String? get address => _kit.contractId;
 
+  /// Passkey credential id of the open wallet (identifies it in the list).
+  String? get credentialId => _kit.credentialId;
+
+  /// Switch to another saved wallet — no prompt (fingerprint comes when
+  /// signing). Each wallet has its own passkey, so there is no ambiguity.
+  Future<void> switchTo({required String contractId, required String credentialId}) async {
+    return _guard(() async {
+      await _kit.walletOperations.connectWallet(
+        options: OZConnectWalletOptions(credentialId: credentialId, contractId: contractId),
+      );
+    });
+  }
+
   /// App start: reconnect silently from the saved (encrypted) session.
   /// Returns false when the user has to tap "Open wallet".
   Future<bool> restore() async {
@@ -454,7 +467,7 @@ class AnkoraWallet {
   static bool isContractAddress(String a) => StrKey.isValidContractId(a);
 
   static bool isValidRecipient(String a) =>
-      StrKey.isValidStellarAccountId(a) || StrKey.isValidContractId(a);
+      StrKey.isValidStellarAccountId(a) || StrKey.isValidContractId(a) || StrKey.isValidMuxedContractId(a);
 
   Future<T> _guard<T>(Future<T> Function() run) async {
     try {

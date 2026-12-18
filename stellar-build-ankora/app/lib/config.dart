@@ -55,13 +55,17 @@ class AnkoraConfig {
   /// Ankora swap fee → Infinora treasury (in the same transaction, shown
   /// before the swap). Off until a treasury address is set at build time:
   /// --dart-define=ANKORA_TREASURY=G… (a multisig account).
-  static const String treasury = String.fromEnvironment('ANKORA_TREASURY');
+  static const String treasury = String.fromEnvironment(
+    'ANKORA_TREASURY',
+    // testnet treasury (owner's testnet G, 18 Dec 2026) — mainnet needs its own multisig
+    defaultValue: isTestnet ? 'GCHMM3MA2V7DPG3NJPHN4Q3ICMUCFCAVW5WH2RJSHDAOVWYSKGR2CPWF' : '',
+  );
   static const int swapFeeBps = int.fromEnvironment('ANKORA_SWAP_FEE_BPS', defaultValue: 30); // 0.30 %
 
   /// Testnet test points for the XLM/TINP pool (fixed supply, issuer locked).
   /// Test only — no value, no promise of any price.
   static const String tinpCode = 'TINP';
-  static const String tinpIssuer = 'SET_BY_SETUP';
+  static const String tinpIssuer = 'GBTHKWLMUBM77SLH3ZK4E5P6S3VGLCNKMAVYKUMMDL63H7ULCAQRKNG4';
 
   /// XLM kept in the G account so it stays open (base reserve + signers +
   /// trustline) and can pay its own fees.
