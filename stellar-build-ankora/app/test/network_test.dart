@@ -72,6 +72,36 @@ void main() {
     expect(gh.every((h) => h.hash.length == 64), isTrue, reason: 'full hashes');
 
     final reader = ChainReader();
+    // debug: raw getEvents variants
+    final latest = (await reader.rpc.getLatestLedger()).sequence ?? 0;
+    final tr = XdrSCVal.forSymbol('transfer').toBase64EncodedXdrString();
+    final me = XdrSCVal.forAddressStrKey(AnkoraConfig.webauthnVerifier).toBase64EncodedXdrString();
+    for (final v in <String, List<String>?>{
+      'none': null,
+      '4seg': [tr, '*', me, '*'],
+      '3seg': [tr, '*', me],
+      'dstar': [tr, '*', me, '**'],
+    }.entries) {
+      try {
+        final r = await reader.rpc.getEvents(GetEventsRequest(
+          startLedger: latest - 200,
+          filters: [EventFilter(type: 'contract', contractIds: [AnkoraConfig.nativeToken], topics: v.value == null ? null : [TopicFilter(v.value!)])],
+          paginationOptions: PaginationOptions(limit: 100),
+        ));
+        final evs = r.events ?? [];
+        print('EVENTS ${v.key}: err=${r.error?.message} count=${evs.length} sampleTopics=${evs.isEmpty ? '-' : evs.last.topic.length}');
+      } catch (e) {
+        print('EVENTS ${v.key}: exception $e');
+      }
+    }
+    for (final back in [110000, 17000, 2000]) {
+      try {
+        final r = await reader.rpc.getEvents(GetEventsRequest(startLedger: latest - back, filters: [EventFilter(type: 'contract', contractIds: [AnkoraConfig.nativeToken], topics: [TopicFilter([tr, '*', me, '*'])])], paginationOptions: PaginationOptions(limit: 5)));
+        print('WINDOW $back: err=${r.error?.message} count=${r.events?.length}');
+      } catch (e) {
+        print('WINDOW $back: exception $e');
+      }
+    }
     final ch = await cHistory(reader.rpc, AnkoraConfig.webauthnVerifier);
     print('C HISTORY (verifier contract): ${ch.length} items, newest: ${ch.isEmpty ? '-' : '${ch.first.kind.name} ${ch.first.amount} from ${ch.first.other}'}');
     expect(ch.any((h) => h.kind == TxKind.received && h.other == a.accountId), isTrue);
