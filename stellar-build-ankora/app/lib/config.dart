@@ -52,6 +52,12 @@ class AnkoraConfig {
   static const String usdcCode = 'USDC';
   static const String usdcIssuer = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 
+  /// Ankora swap fee → Infinora treasury (in the same transaction, shown
+  /// before the swap). Off until a treasury address is set at build time:
+  /// --dart-define=ANKORA_TREASURY=G… (a multisig account).
+  static const String treasury = String.fromEnvironment('ANKORA_TREASURY');
+  static const int swapFeeBps = int.fromEnvironment('ANKORA_SWAP_FEE_BPS', defaultValue: 30); // 0.30 %
+
   /// XLM kept in the G account so it stays open (base reserve + signers +
   /// trustline) and can pay its own fees.
   static const String gKeepXlm = '3';

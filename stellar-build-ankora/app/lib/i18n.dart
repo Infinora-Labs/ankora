@@ -160,6 +160,11 @@ class L10n {
     'cancel': {'hi': 'रद्द करें', 'en': 'Cancel'},
     'add': {'hi': 'जोड़ें', 'en': 'Add'},
     'price_note': {'hi': 'बाज़ार भाव (CoinGecko, mainnet) — testnet के सिक्कों की कोई क़ीमत नहीं।', 'en': 'Market price (CoinGecko, mainnet) — testnet coins have no value.'},
+    'market_rate': {'hi': 'बाज़ार भाव', 'en': 'Market rate'},
+    'diff': {'hi': 'फ़र्क़', 'en': 'difference'},
+    'ankora_fee': {'hi': 'Ankora शुल्क', 'en': 'Ankora fee'},
+    'fee_off': {'hi': '0 (testnet पर बंद)', 'en': '0 (off on testnet)'},
+    'rate_warn': {'hi': '⚠️ यह भाव बाज़ार भाव से 5% से ज़्यादा अलग है (कम liquidity / testnet)। ध्यान से स्वैप करें।', 'en': '⚠️ This rate differs from the market by more than 5% (low liquidity / testnet). Swap carefully.'},
     'err_self': {'hi': 'अपने ही पते पर नहीं भेज सकते', 'en': 'You cannot send to your own address'},
     'err_cancelled': {'hi': 'आपने रद्द किया', 'en': 'You cancelled'},
     'err_passkey': {

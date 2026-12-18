@@ -329,14 +329,7 @@ class _ReceivePageState extends State<ReceivePage> {
           const SizedBox(height: 16),
           SelectableText(addr, textAlign: TextAlign.center, style: const TextStyle(fontFamily: 'monospace')),
           const SizedBox(height: 8),
-          FilledButton.icon(
-            icon: const Icon(Icons.copy),
-            label: Text(l.t('copy')),
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: addr));
-              if (context.mounted) say(context, l.t('copied'));
-            },
-          ),
+          Center(child: CopyButton(text: addr, l: l, label: l.t('copy'))),
           const SizedBox(height: 12),
           Text(_which == 'g' ? l.t('recv_g_hint') : l.t('recv_c_hint'), style: Theme.of(context).textTheme.bodySmall),
         ]),
@@ -365,6 +358,7 @@ class _SwapPageState extends State<SwapPage> {
   bool _busy = false;
   bool _done = false;
   String? _quote;
+  bool _quoteWarn = false;
   SendResult? _result;
   int? _totalMs;
 
@@ -392,7 +386,27 @@ class _SwapPageState extends State<SwapPage> {
     });
     try {
       final q = await widget.g.ops.quote(xlmToUsdc: _xlmToUsdc, amount: _amount.text);
-      if (mounted) setState(() => _quote = q == null ? l.t('err_no_path') : '≈ $q $_toCode');
+      final p = await Prices.fetch();
+      if (!mounted) return;
+      if (q == null) {
+        setState(() => _quote = l.t('err_no_path'));
+        return;
+      }
+      final rate = double.parse(q.receive) / double.parse(q.swapped); // to per from
+      String market = '';
+      var warn = false;
+      if (p != null && p.xlmUsd > 0) {
+        final m = _xlmToUsdc ? p.xlmUsd : 1 / p.xlmUsd; // USDC ≈ 1 USD
+        final diff = (rate - m) / m * 100;
+        warn = diff.abs() > 5;
+        market = '\n${l.t('market_rate')}: 1 $_fromCode ≈ ${m.toStringAsFixed(4)} $_toCode · ${l.t('diff')} ${diff >= 0 ? '+' : ''}${diff.toStringAsFixed(1)}%';
+      }
+      setState(() {
+        _quoteWarn = warn;
+        _quote = '≈ ${q.receive} $_toCode\n'
+            '1 $_fromCode = ${rate.toStringAsFixed(4)} $_toCode$market\n'
+            '${l.t('ankora_fee')}: ${widget.g.ops.feeOn ? '${q.fee} $_fromCode (${(widget.g.ops.feeBps / 100).toStringAsFixed(2)}%)' : l.t('fee_off')}';
+      });
     } catch (e) {
       if (mounted) await showWalletError(context, l, e);
     } finally {
@@ -470,7 +484,13 @@ class _SwapPageState extends State<SwapPage> {
             ),
             const SizedBox(height: 8),
             OutlinedButton(onPressed: _busy ? null : _getQuote, child: Text(l.t('quote'))),
-            if (_quote != null) Padding(padding: const EdgeInsets.all(8), child: Text(_quote!, style: Theme.of(context).textTheme.titleMedium)),
+            if (_quote != null) Padding(padding: const EdgeInsets.all(8), child: Text(_quote!, style: Theme.of(context).textTheme.bodyLarge)),
+            if (_quoteWarn)
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: const Color(0xFF3A1D1D), borderRadius: BorderRadius.circular(8)),
+                child: Text(l.t('rate_warn'), style: const TextStyle(color: Color(0xFFFFB4B4))),
+              ),
             const SizedBox(height: 8),
             busyButton(busy: _busy, label: l.t('swap_btn'), busyLabel: l.t('swapping'), onPressed: _swap),
             if (_result != null) ...[
@@ -543,6 +563,12 @@ class _HistoryPageState extends State<HistoryPage> {
         TxKind.other => Icons.receipt_long,
       };
 
+  Color? _color(TxKind k) => switch (k) {
+        TxKind.sent => sentRed,
+        TxKind.received || TxKind.opened => okGreen,
+        _ => null,
+      };
+
   String _label(TxKind k) => switch (k) {
         TxKind.sent => l.t('h_sent'),
         TxKind.received => l.t('h_received'),
@@ -599,7 +625,7 @@ class _HistoryPageState extends State<HistoryPage> {
                   padding: const EdgeInsets.all(12),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
-                      Icon(_icon(it.kind), size: 20),
+                      Icon(_icon(it.kind), size: 20, color: _color(it.kind)),
                       const SizedBox(width: 8),
                       Expanded(child: Text('${_label(it.kind)}  ${it.amount} ${it.asset}', style: Theme.of(context).textTheme.titleSmall)),
                     ]),

@@ -36,8 +36,12 @@ class _AnkoraAppState extends State<AnkoraApp> {
       title: 'Ankora',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF6C4DFF), brightness: Brightness.dark),
+        // colours of the logo: deep navy, teal shield, gold
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1FA7B8), brightness: Brightness.dark),
         useMaterial3: true,
+        segmentedButtonTheme: const SegmentedButtonThemeData(
+          selectedIcon: Icon(Icons.check_circle, color: okGreen),
+        ),
       ),
       home: WalletHome(
         l: l,
@@ -148,7 +152,13 @@ class _WalletHomeState extends State<WalletHome> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(l.t('app')),
+        toolbarHeight: 72,
+        title: Column(mainAxisSize: MainAxisSize.min, children: [
+          Image.asset('assets/logo.png', width: 40, height: 40),
+          const SizedBox(height: 2),
+          Text(l.t('app'), style: const TextStyle(fontSize: 12, letterSpacing: 0.5)),
+        ]),
+        centerTitle: true,
         actions: [TextButton(onPressed: widget.onLang, child: Text(l.t('lang')))],
       ),
       body: SafeArea(
@@ -160,9 +170,14 @@ class _WalletHomeState extends State<WalletHome> {
                   padding: const EdgeInsets.all(16),
                   children: [
                     if (AnkoraConfig.isTestnet)
-                      Card(
-                        color: Colors.orange.shade900,
-                        child: Padding(padding: const EdgeInsets.all(10), child: Text(l.t('testnet'))),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF2B2111), // dark amber: visible, not glaring
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFF6B5320)),
+                        ),
+                        child: Text(l.t('testnet'), style: const TextStyle(color: Color(0xFFE3C17A))),
                       ),
                     if (_busy != null)
                       Card(
@@ -219,13 +234,13 @@ class _WalletHomeState extends State<WalletHome> {
         ),
       ];
 
-  Widget _bigAction(IconData icon, String label, VoidCallback? onTap) => Expanded(
+  Widget _bigAction(IconData icon, String label, VoidCallback? onTap, {Color? color}) => Expanded(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: FilledButton.tonal(
             style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
             onPressed: onTap,
-            child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(icon), const SizedBox(height: 4), Text(label)]),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(icon, color: color), const SizedBox(height: 4), Text(label)]),
           ),
         ),
       );
@@ -280,10 +295,10 @@ class _WalletHomeState extends State<WalletHome> {
                   tokens: _tokens,
                   tokenBalances: Map.of(_tokenBal),
                 ))
-            : null),
+            : null, color: sentRed),
         _bigAction(Icons.qr_code, l.t('receive'), free
             ? () => _openPage(ReceivePage(l: l, cAddress: addr, gAddress: _g.id))
-            : null),
+            : null, color: okGreen),
         _bigAction(Icons.swap_horiz, l.t('swap'), free ? () => _openPage(SwapPage(l: l, g: _g)) : null),
         _bigAction(Icons.receipt_long, l.t('history_short'), free ? () => _openPage(HistoryPage(l: l, wallet: _w, g: _g)) : null),
       ]),

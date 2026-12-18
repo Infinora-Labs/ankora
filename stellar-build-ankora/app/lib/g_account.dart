@@ -31,13 +31,34 @@ class GBalances {
 
 /// Network work for a G account. No storage and no UI, so CI can test it
 /// against testnet (test/network_test.dart).
+class SwapQuote {
+  SwapQuote({required this.receive, required this.fee, required this.swapped});
+  final String receive; // what arrives (other asset)
+  final String fee; // Ankora fee, in the asset you give ('0' when off)
+  final String swapped; // amount that goes into the DEX after the fee
+}
+
 class GOps {
-  GOps({StellarSDK? sdk, SorobanServer? rpc})
+  GOps({StellarSDK? sdk, SorobanServer? rpc, String? treasury, int? feeBps})
       : sdk = sdk ?? StellarSDK(AnkoraConfig.horizonUrl),
-        rpc = rpc ?? SorobanServer(AnkoraConfig.rpcUrl);
+        rpc = rpc ?? SorobanServer(AnkoraConfig.rpcUrl),
+        treasury = treasury ?? AnkoraConfig.treasury,
+        feeBps = feeBps ?? AnkoraConfig.swapFeeBps;
 
   final StellarSDK sdk;
   final SorobanServer rpc;
+  final String treasury;
+  final int feeBps;
+
+  bool get feeOn => treasury.isNotEmpty && feeBps > 0;
+
+  /// Splits [amount] into (fee, rest) — 7 decimals, fee rounded down.
+  ({String fee, String rest}) _split(String amount) {
+    final total = toStroops(amount);
+    final fee = feeOn ? total * BigInt.from(feeBps) ~/ BigInt.from(10000) : BigInt.zero;
+    String f(BigInt v) => (v / BigInt.from(10000000)).toStringAsFixed(7);
+    return (fee: f(fee), rest: f(total - fee));
+  }
   Network get net => Network.TESTNET;
 
   Asset get usdc => Asset.createNonNativeAsset(AnkoraConfig.usdcCode, AnkoraConfig.usdcIssuer);
@@ -160,18 +181,18 @@ class GOps {
     return hash;
   }
 
-  /// Swap prototype quote: how much the other side gets for [amount], or
-  /// null when the testnet DEX has no path right now.
-  Future<String?> quote({required bool xlmToUsdc, required String amount}) async {
+  /// Swap quote after the Ankora fee, or null when the DEX has no path.
+  Future<SwapQuote?> quote({required bool xlmToUsdc, required String amount}) async {
     final from = xlmToUsdc ? Asset.NATIVE : usdc;
     final to = xlmToUsdc ? usdc : Asset.NATIVE;
-    final page = await sdk.strictSendPaths.sourceAsset(from).sourceAmount(amount.trim()).destinationAssets([to]).execute();
+    final parts = _split(amount);
+    final page = await sdk.strictSendPaths.sourceAsset(from).sourceAmount(parts.rest).destinationAssets([to]).execute();
     if (page.records.isEmpty) return null;
     var best = page.records.first;
     for (final p in page.records) {
       if (double.parse(p.destinationAmount) > double.parse(best.destinationAmount)) best = p;
     }
-    return best.destinationAmount;
+    return SwapQuote(receive: best.destinationAmount, fee: parts.fee, swapped: parts.rest);
   }
 
   /// Swap prototype on the Stellar DEX (path payment to itself, 1% slippage).
@@ -186,7 +207,8 @@ class GOps {
     if (acc == null) throw WalletError('err_no_account');
     final from = xlmToUsdc ? Asset.NATIVE : usdc;
     final to = xlmToUsdc ? usdc : Asset.NATIVE;
-    final page = await sdk.strictSendPaths.sourceAsset(from).sourceAmount(amount.trim()).destinationAssets([to]).execute();
+    final parts = _split(amount);
+    final page = await sdk.strictSendPaths.sourceAsset(from).sourceAmount(parts.rest).destinationAssets([to]).execute();
     if (page.records.isEmpty) throw WalletError('err_no_path');
     var best = page.records.first;
     for (final p in page.records) {
@@ -198,7 +220,9 @@ class GOps {
     );
     return _submit(account, [
       if (!hasTrust) ChangeTrustOperationBuilder(usdc, ChangeTrustOperationBuilder.MAX_LIMIT).build(),
-      PathPaymentStrictSendOperationBuilder(from, amount.trim(), account, to, minOut).setPath(best.path).build(),
+      // Ankora fee to the Infinora treasury, in the same transaction.
+      if (feeOn && toStroops(parts.fee) > BigInt.zero) PaymentOperationBuilder(treasury, from, parts.fee).build(),
+      PathPaymentStrictSendOperationBuilder(from, parts.rest, account, to, minOut).setPath(best.path).build(),
     ], [key]);
   }
 

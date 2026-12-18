@@ -10,6 +10,9 @@ import 'config.dart';
 import 'i18n.dart';
 import 'wallet.dart';
 
+const okGreen = Color(0xFF2ECC71); // received / done / selected / copied
+const sentRed = Color(0xFFFF5A5F); // sent
+
 String errText(L10n l, Object e) => e is WalletError ? l.t(e.key) : l.t('err_network');
 
 /// Error with its technical reason, so a screenshot tells us what broke.
@@ -52,14 +55,7 @@ class AddressLine extends StatelessWidget {
     final short = address.length <= 14 ? address : '${address.substring(0, 6)}…${address.substring(address.length - 6)}';
     return Row(children: [
       Expanded(child: Text(short, style: const TextStyle(fontFamily: 'monospace'))),
-      IconButton(
-        tooltip: l.t('copy'),
-        icon: const Icon(Icons.copy, size: 20),
-        onPressed: () async {
-          await Clipboard.setData(ClipboardData(text: address));
-          if (context.mounted) say(context, l.t('copied'));
-        },
-      ),
+      CopyButton(text: address, l: l),
     ]);
   }
 }
@@ -126,14 +122,7 @@ class HashButtons extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Wrap(spacing: 4, children: [
-      TextButton.icon(
-        icon: const Icon(Icons.copy, size: 18),
-        label: Text(l.t('copy_hash')),
-        onPressed: () async {
-          await Clipboard.setData(ClipboardData(text: hash));
-          if (context.mounted) say(context, l.t('copied'));
-        },
-      ),
+      CopyButton(text: hash, l: l, label: l.t('copy_hash')),
       TextButton.icon(
         icon: const Icon(Icons.open_in_new, size: 18),
         label: Text(l.t('explorer')),
@@ -152,3 +141,41 @@ Future<void> openUrl(BuildContext context, String url) async {
 }
 
 const l10nFallbackCopied = 'Link copied / लिंक कॉपी हो गया';
+
+
+/// Copy button that turns into a green tick for 2 seconds after copying.
+class CopyButton extends StatefulWidget {
+  const CopyButton({super.key, required this.text, required this.l, this.label});
+
+  final String text;
+  final L10n l;
+  final String? label; // null = icon only
+
+  @override
+  State<CopyButton> createState() => _CopyButtonState();
+}
+
+class _CopyButtonState extends State<CopyButton> {
+  bool _done = false;
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.text));
+    if (!mounted) return;
+    setState(() => _done = true);
+    say(context, widget.l.t('copied'));
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (mounted) setState(() => _done = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = _done ? const Icon(Icons.check_circle, size: 20, color: okGreen) : const Icon(Icons.copy, size: 20);
+    final label = widget.label;
+    if (label == null) return IconButton(tooltip: widget.l.t('copy'), icon: icon, onPressed: _copy);
+    return TextButton.icon(
+      icon: icon,
+      label: Text(_done ? widget.l.t('copied') : label, style: _done ? const TextStyle(color: okGreen) : null),
+      onPressed: _copy,
+    );
+  }
+}

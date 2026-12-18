@@ -49,13 +49,25 @@ void main() {
     print('RECOVERY OK: new device key works, old key refused');
 
     final q = await ops.quote(xlmToUsdc: true, amount: '10');
-    print('SWAP QUOTE 10 XLM → USDC: ${q ?? 'no path on testnet right now'}');
+    print('SWAP QUOTE 10 XLM → USDC: ${q?.receive ?? 'no path on testnet right now'}');
     if (q != null) {
       sw = Stopwatch()..start();
       await ops.swap(key: device, account: a.accountId, xlmToUsdc: true, amount: '10');
       print('TIMING swap: ${sw.elapsedMilliseconds} ms');
       final bal = await ops.balances(a.accountId);
       print('After swap: ${bal.xlm} XLM, ${bal.usdc} USDC');
+
+      // Ankora fee to a treasury in the same transaction (0.5 % here).
+      final t = KeyPair.random();
+      await ops.openTestAccount(t.accountId);
+      final feeOps = GOps(treasury: t.accountId, feeBps: 50);
+      final fq = await feeOps.quote(xlmToUsdc: true, amount: '10');
+      print('FEE QUOTE: fee ${fq?.fee} XLM, swapped ${fq?.swapped}, receive ${fq?.receive}');
+      final before = double.parse((await ops.balances(t.accountId)).xlm);
+      await feeOps.swap(key: device, account: a.accountId, xlmToUsdc: true, amount: '10');
+      final after = double.parse((await ops.balances(t.accountId)).xlm);
+      print('TREASURY got ${(after - before).toStringAsFixed(7)} XLM');
+      expect(after - before, closeTo(0.05, 0.0000001));
     }
   });
 

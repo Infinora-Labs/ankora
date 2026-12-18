@@ -89,7 +89,7 @@ jobs:
 
       - name: Build APK (Dart code obfuscated)
         run: >
-          flutter build apk --release
+          flutter build apk --release --split-per-abi
           --obfuscate --split-debug-info=build/symbols
           --dart-define=RP_ID="$RP_ID"
           --dart-define=RELAYER_URL="$RELAYER_URL"
@@ -97,7 +97,8 @@ jobs:
       - name: Signing fingerprint (put this SHA-256 in assetlinks.json)
         run: |
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | grep -i "SHA-256" || true
+          "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-arm64-v8a-release.apk | grep -i "SHA-256" || true
+          ls -la build/app/outputs/flutter-apk/
 
       - name: Remove key files
         if: always()
@@ -106,5 +107,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ankora-apk
-          path: stellar-build-ankora/app/build/app/outputs/flutter-apk/app-release.apk
+          path: |
+            stellar-build-ankora/app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+            stellar-build-ankora/app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
           retention-days: 14
