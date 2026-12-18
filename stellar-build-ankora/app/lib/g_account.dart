@@ -54,6 +54,8 @@ class GOps {
   final int feeBps;
 
   bool get feeOn => treasury.isNotEmpty && feeBps > 0;
+  Network get net => Network.TESTNET;
+  Asset get usdc => Assets.usdc;
 
   /// The account, or null when it does not exist (yet).
   Future<AccountResponse?> load(String id) async {
