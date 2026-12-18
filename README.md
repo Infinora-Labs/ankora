@@ -37,7 +37,7 @@ Ankora, Infinora Labs का "Mother App" है। पहला हिस्स
    - चाहें तो अपनी key: https://channels.openzeppelin.com/testnet/gen खोलें → key को Vercel → Settings → Environment Variables में `CHANNELS_API_KEY` नाम से डालें (Secret; GitHub/चैट में कभी नहीं)।
 3. खुलने वाले पते (जैसे `ankora-xxx.vercel.app`) पर Chrome/Safari में जाएँ → नाम लिखें → "फ़िंगरप्रिंट से नया wallet बनाएँ"।
 
-ध्यान: passkey उसी डोमेन से बँधती है। testnet डोमेन: `ankoratest.infinoraworld.com`; mainnet बाद में `ankora.infinoraworld.com` पर (अलग passkeys)। डोमेन बदला तो पुराने डोमेन वाले wallet नए डोमेन पर passkey से नहीं खुलेंगे — testnet में यह ठीक है।
+ध्यान: passkey उसी डोमेन से बँधती है। testnet डोमेन: `ankora-opal.vercel.app` (Vercel का लिंक); mainnet बाद में `ankora.infinoraworld.com` पर (अलग passkeys)। डोमेन बदला तो पुराने डोमेन वाले wallet नए डोमेन पर passkey से नहीं खुलेंगे — testnet में यह ठीक है।
 
 ### नियम
 - कोई secret (relayer key, seed) कभी GitHub/चैट में नहीं — सिर्फ़ Vercel env।

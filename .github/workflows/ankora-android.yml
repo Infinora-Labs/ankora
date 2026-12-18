@@ -5,7 +5,7 @@
 #   Secrets  ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
 #            → a stable release key, so the APK fingerprint (needed in assetlinks.json) never changes.
 #            Without them the APK is debug-signed with a throwaway key (changes every run).
-#   Variables ANKORA_RP_ID (default ankoratest.infinoraworld.com), ANKORA_RELAYER_URL
+#   Variables ANKORA_RP_ID (default ankora-opal.vercel.app), ANKORA_RELAYER_URL
 name: Ankora Android APK
 
 on:
@@ -31,8 +31,8 @@ jobs:
       run:
         working-directory: stellar-build-ankora/app
     env:
-      RP_ID: ${{ vars.ANKORA_RP_ID || 'ankoratest.infinoraworld.com' }}
-      RELAYER_URL: ${{ vars.ANKORA_RELAYER_URL || 'https://ankoratest.infinoraworld.com/api/send' }}
+      RP_ID: ${{ vars.ANKORA_RP_ID || 'ankora-opal.vercel.app' }}
+      RELAYER_URL: ${{ vars.ANKORA_RELAYER_URL || 'https://ankora-opal.vercel.app/api/send' }}
     steps:
       - uses: actions/checkout@v4
         with:

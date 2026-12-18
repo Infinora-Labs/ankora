@@ -19,7 +19,7 @@ Owner: Ranjeet Nishad (Pi @RK33), Infinora Labs · Updated: 18 Dec 2026
 - मोबाइल: **Flutter** + आधिकारिक `stellar_flutter_sdk` (OpenZeppelin smart accounts + passkeys)। दूसरा विकल्प Kotlin Multiplatform (जब उसका smart-account हिस्सा पक्का हो)।
 - वॉलेट: **non-custodial passkey smart account** — चाबी फ़ोन की सुरक्षित चिप में, हमारे पास कभी नहीं।
 - पूरा ढाँचा: Flutter ऐप + वेब Ankora (Next.js) + fee relay (Vercel) + Stellar contracts।
-- वेब और ऐप एक ही डोमेन — एक ही passkey दोनों में। **testnet: `ankoratest.infinoraworld.com`**; **mainnet (बाद में): `ankora.infinoraworld.com`** (अलग Vercel प्रोजेक्ट/branch, अलग APK)। passkey डोमेन से हमेशा बँधती है, इसलिए टेस्ट असली डोमेन पर नहीं।
+- वेब और ऐप एक ही डोमेन — एक ही passkey दोनों में। **testnet: `ankora-opal.vercel.app`** (Vercel का अपना लिंक, कोई DNS नहीं); **mainnet (बाद में): `ankora.infinoraworld.com`** (अलग Vercel प्रोजेक्ट/branch, अलग APK)। passkey डोमेन से हमेशा बँधती है, इसलिए टेस्ट असली डोमेन पर नहीं।
 - Google Play: non-custodial वॉलेट उसकी crypto licensing policy से बाहर।
 
 ## 3. वॉलेट की सुरक्षा और रिकवरी (परतें)
