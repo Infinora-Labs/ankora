@@ -130,3 +130,18 @@ lib/relay.js                       relay अब मोबाइल ऐप (ब�
 
 Speed note: a Stellar ledger closes about every 5 seconds, so ~5 s per confirmed payment is
 the network's floor; under 3 s is not possible for a confirmed transaction.
+
+
+## v0.4 (18 Dec 2026)
+
+- One G account **per smart wallet** (v0.3's phone-wide G moves to the first wallet opened).
+- Every result shows the **full transaction hash**, copy, and a stellar.expert link; time split
+  into network time and total time.
+- **Transaction report**: C via Soroban RPC transfer events (~7 days, small ledger windows in
+  parallel), G via Horizon (payments, swaps, token transfers).
+- **QR scanner** (mobile_scanner) on the Send page; pasted/scanned text is searched for a G/C address.
+- Faster C sends: context rule id passed directly, own 0.5 s confirmation polling; fingerprint
+  reused for 2 minutes (Recovery Kit: 2 prompts instead of 3).
+- **Tokens**: add any Soroban token by contract (USDC testnet quick-add), balances on home, send from C.
+- **Live price** XLM / USDC (CoinGecko, mainnet market price; testnet coins have no value).
+- CI testnet check now also covers history, token info, read speed (~80 ms) and prices.
