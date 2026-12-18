@@ -4,11 +4,13 @@ library;
 import 'package:flutter/material.dart';
 
 import 'amounts.dart';
+import 'chain.dart';
 import 'config.dart';
 import 'g_account.dart';
 import 'i18n.dart';
 import 'pages.dart';
 import 'recovery_ui.dart';
+import 'tokens_store.dart';
 import 'ui_common.dart';
 import 'wallet.dart';
 
@@ -57,7 +59,7 @@ class WalletHome extends StatefulWidget {
 
 class _WalletHomeState extends State<WalletHome> {
   late final AnkoraWallet _w = AnkoraWallet.create();
-  late final GAccount _g = GAccount(gate: () => _w.confirmWithPasskey(GAccount.challenge()));
+  late final GAccount _g = GAccount(gate: () => _w.confirmRecent(GAccount.challenge()));
   final _name = TextEditingController();
 
   bool _starting = true;
@@ -65,16 +67,20 @@ class _WalletHomeState extends State<WalletHome> {
   BigInt? _balance;
   GBalances? _gBal;
   KeyCount? _keys;
+  List<TokenInfo> _tokens = [];
+  final Map<String, BigInt> _tokenBal = {};
+  Prices? _prices;
 
   L10n get l => widget.l;
 
   @override
   void initState() {
     super.initState();
-    Future.wait([_w.restore(), _g.restore().then((_) => true)]).then((r) {
+    _w.restore().then((ok) async {
+      if (ok) await _useWallet();
       if (!mounted) return;
       setState(() => _starting = false);
-      if (r.first == true) _refresh();
+      if (ok) _refresh();
     });
   }
 
@@ -96,9 +102,26 @@ class _WalletHomeState extends State<WalletHome> {
     }
   }
 
-  /// Balances and key list load at the same time.
+  /// Load the G account and tokens that belong to the open smart wallet.
+  Future<void> _useWallet() async {
+    final c = _w.address;
+    await _g.useWallet(c);
+    _tokens = c == null ? [] : await TokenStore.load(c);
+    _tokenBal.clear();
+    _gBal = null;
+    if (mounted) setState(() {});
+  }
+
+  /// Balances, tokens, prices and key list load at the same time.
   Future<void> _refresh() async {
     await Future.wait([
+      Prices.fetch().then((p) {
+        if (p != null && mounted) setState(() => _prices = p);
+      }),
+      for (final t in _tokens)
+        _w.tokenBalance(t.contract).then((b) {
+          if (mounted) setState(() => _tokenBal[t.contract] = b);
+        }).catchError((Object _) {}),
       _w.balance().then((b) {
         if (mounted) setState(() => _balance = b);
       }).catchError((Object e) {
@@ -116,6 +139,7 @@ class _WalletHomeState extends State<WalletHome> {
 
   Future<void> _openPage(Widget page) async {
     final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => page));
+    if (changed == true && _w.isConnected && _g.id == null) await _useWallet();
     if (mounted) setState(() {});
     if (changed == true && mounted) await _refresh();
   }
@@ -171,7 +195,7 @@ class _WalletHomeState extends State<WalletHome> {
               ? null
               : () => _run('creating', () async {
                     await _w.createWallet(_name.text);
-                    if (mounted) setState(() {});
+                    await _useWallet();
                     await _refresh();
                   }),
           child: Text(l.t('create')),
@@ -183,7 +207,7 @@ class _WalletHomeState extends State<WalletHome> {
               ? null
               : () => _run('opening', () async {
                     await _w.openWallet();
-                    if (mounted) setState(() {});
+                    await _useWallet();
                     await _refresh();
                   }),
           child: Text(l.t('open')),
@@ -222,18 +246,46 @@ class _WalletHomeState extends State<WalletHome> {
             ]),
             Text('${_balance == null ? '…' : formatStroops(_balance!)} XLM', style: t.headlineMedium),
             AddressLine(address: addr, l: l),
+            for (final tk in _tokens)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text('${_tokenBal[tk.contract] == null ? '…' : formatStroops(_tokenBal[tk.contract]!, decimals: tk.decimals)} ${tk.symbol}',
+                    style: t.titleMedium),
+              ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.add, size: 18),
+                label: Text(l.t('add_token')),
+                onPressed: free ? _addToken : null,
+              ),
+            ),
+            if (_prices != null)
+              Text(
+                'XLM ₹${_prices!.xlmInr.toStringAsFixed(2)} (\$${_prices!.xlmUsd.toStringAsFixed(3)}) · USDC ₹${_prices!.usdcInr.toStringAsFixed(2)}\n${l.t('price_note')}',
+                style: t.bodySmall,
+              ),
           ]),
         ),
       ),
       const SizedBox(height: 8),
       Row(children: [
         _bigAction(Icons.north_east, l.t('send_short'), free
-            ? () => _openPage(SendPage(l: l, wallet: _w, g: _g, cBalance: _balance, gXlm: _gBal?.xlm))
+            ? () => _openPage(SendPage(
+                  l: l,
+                  wallet: _w,
+                  g: _g,
+                  cBalance: _balance,
+                  gXlm: _gBal?.xlm,
+                  tokens: _tokens,
+                  tokenBalances: Map.of(_tokenBal),
+                ))
             : null),
         _bigAction(Icons.qr_code, l.t('receive'), free
             ? () => _openPage(ReceivePage(l: l, cAddress: addr, gAddress: _g.id))
             : null),
         _bigAction(Icons.swap_horiz, l.t('swap'), free ? () => _openPage(SwapPage(l: l, g: _g)) : null),
+        _bigAction(Icons.receipt_long, l.t('history_short'), free ? () => _openPage(HistoryPage(l: l, wallet: _w, g: _g)) : null),
       ]),
       const SizedBox(height: 12),
       ..._gCard(),
@@ -244,7 +296,15 @@ class _WalletHomeState extends State<WalletHome> {
         onPressed: free
             ? () async {
                 await _w.lock();
-                if (mounted) setState(() => _balance = null);
+                await _g.useWallet(null);
+                if (mounted) {
+                  setState(() {
+                    _balance = null;
+                    _gBal = null;
+                    _tokens = [];
+                    _tokenBal.clear();
+                  });
+                }
               }
             : null,
         child: Text(l.t('lock')),
@@ -318,9 +378,59 @@ class _WalletHomeState extends State<WalletHome> {
     final amount = formatStroops(have - keep);
     final sw = Stopwatch()..start();
     await _run('g_moving', () async {
-      await _g.send(to: c, amount: amount);
+      final r = await _g.send(to: c, amount: amount);
       sw.stop();
-      if (mounted) say(context, '${l.t('g_moved')} ($amount XLM · ${seconds(sw)} ${l.t('secs')})');
+      if (mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            content: SingleChildScrollView(
+              child: TxResultCard(l: l, title: '${l.t('g_moved')} ($amount XLM)', hash: r.hash, totalMs: sw.elapsedMilliseconds, networkMs: r.networkMs),
+            ),
+            actions: [TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(l.t('ok')))],
+          ),
+        );
+      }
+      await _refresh();
+    });
+  }
+
+  Future<void> _addToken() async {
+    final c = _w.address;
+    if (c == null) return;
+    final ctl = TextEditingController();
+    final usdc = ChainReader.usdcContract();
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l.t('add_token')),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(l.t('add_token_hint'), style: Theme.of(ctx).textTheme.bodySmall),
+          TextField(controller: ctl, autocorrect: false, decoration: InputDecoration(labelText: l.t('token_contract'))),
+          const SizedBox(height: 8),
+          ActionChip(label: const Text('USDC (testnet)'), onPressed: () => Navigator.of(ctx).pop(usdc)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(l.t('cancel'))),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(ctl.text.trim().toUpperCase()), child: Text(l.t('add'))),
+        ],
+      ),
+    );
+    ctl.dispose();
+    if (picked == null || picked.isEmpty) return;
+    if (!AnkoraWallet.isContractAddress(picked)) {
+      if (mounted) say(context, l.t('err_address'));
+      return;
+    }
+    if (_tokens.any((t) => t.contract == picked) || picked == AnkoraConfig.nativeToken) {
+      if (mounted) say(context, l.t('token_exists'));
+      return;
+    }
+    await _run('token_adding', () async {
+      final info = await _w.chain.tokenInfo(picked);
+      _tokens = [..._tokens, info];
+      await TokenStore.save(c, _tokens);
+      if (mounted) say(context, '${info.symbol} ${l.t('token_added')}');
       await _refresh();
     });
   }

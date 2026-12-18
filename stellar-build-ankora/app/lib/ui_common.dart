@@ -3,6 +3,9 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'config.dart';
 
 import 'i18n.dart';
 import 'wallet.dart';
@@ -77,3 +80,75 @@ Widget busyButton({required bool busy, required String label, required String bu
 }
 
 String seconds(Stopwatch sw) => (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
+
+/// Result of a transaction: time, FULL hash, copy, and explorer link.
+class TxResultCard extends StatelessWidget {
+  const TxResultCard({super.key, required this.l, required this.title, required this.hash, this.totalMs, this.networkMs});
+
+  final L10n l;
+  final String title;
+  final String? hash;
+  final int? totalMs;
+  final int? networkMs;
+
+  @override
+  Widget build(BuildContext context) {
+    final h = hash ?? '';
+    final secs = <String>[
+      if (networkMs != null) '${l.t('t_network')} ${(networkMs! / 1000).toStringAsFixed(1)} ${l.t('secs')}',
+      if (totalMs != null) '${l.t('t_total')} ${(totalMs! / 1000).toStringAsFixed(1)} ${l.t('secs')}',
+    ].join(' · ');
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: Theme.of(context).textTheme.titleMedium),
+          if (secs.isNotEmpty) Text(secs),
+          if (h.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(l.t('tx_hash'), style: Theme.of(context).textTheme.labelMedium),
+            SelectableText(h, style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+            HashButtons(l: l, hash: h),
+          ],
+        ]),
+      ),
+    );
+  }
+}
+
+/// Copy hash + open it on stellar.expert.
+class HashButtons extends StatelessWidget {
+  const HashButtons({super.key, required this.l, required this.hash});
+
+  final L10n l;
+  final String hash;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(spacing: 4, children: [
+      TextButton.icon(
+        icon: const Icon(Icons.copy, size: 18),
+        label: Text(l.t('copy_hash')),
+        onPressed: () async {
+          await Clipboard.setData(ClipboardData(text: hash));
+          if (context.mounted) say(context, l.t('copied'));
+        },
+      ),
+      TextButton.icon(
+        icon: const Icon(Icons.open_in_new, size: 18),
+        label: Text(l.t('explorer')),
+        onPressed: () => openUrl(context, '${AnkoraConfig.explorer}/tx/$hash'),
+      ),
+    ]);
+  }
+}
+
+Future<void> openUrl(BuildContext context, String url) async {
+  final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+  if (!ok && context.mounted) {
+    await Clipboard.setData(ClipboardData(text: url));
+    if (context.mounted) say(context, l10nFallbackCopied);
+  }
+}
+
+const l10nFallbackCopied = 'Link copied / लिंक कॉपी हो गया';

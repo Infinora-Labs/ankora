@@ -195,6 +195,7 @@ class _RestorePageState extends State<RestorePage> {
       );
       // Bring back the plain G account too, if the backup key guards one.
       try {
+        await widget.g.useWallet(widget.wallet.address);
         await widget.g.recover(_secret.text.replaceAll(RegExp(r'\s'), '').toUpperCase());
       } catch (_) {/* the smart wallet is back; G can be retried later */}
       _secret.clear();

@@ -10,22 +10,16 @@
 /// - Fees are paid by the Ankora relay; the relay never holds user keys.
 library;
 
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart';
 
+import 'chain.dart';
 import 'config.dart';
+import 'wallet_error.dart';
 
-class WalletError implements Exception {
-  WalletError(this.key, [this.detail]);
-
-  /// i18n key, e.g. 'err_cancelled'.
-  final String key;
-  final String? detail;
-
-  @override
-  String toString() => 'WalletError($key${detail == null ? '' : ': $detail'})';
-}
+export 'wallet_error.dart';
 
 class KeyCount {
   KeyCount(this.passkeys, this.backups, {this.needsRepair = false});
@@ -40,8 +34,11 @@ class KeyCount {
 }
 
 class SendResult {
-  SendResult(this.hash);
+  SendResult(this.hash, {this.networkMs});
   final String? hash;
+
+  /// Time from "signed" to "confirmed on Stellar" (without the fingerprint).
+  final int? networkMs;
 }
 
 class AnkoraWallet {
@@ -104,6 +101,7 @@ class AnkoraWallet {
         nativeTokenContract: AnkoraConfig.nativeToken,
         forceMethod: OZSubmissionMethod.rpc,
       );
+      _markPasskey();
       return res.contractId;
     });
   }
@@ -115,6 +113,7 @@ class AnkoraWallet {
       final r = await _kit.walletOperations.connectWallet(
         options: const OZConnectWalletOptions(prompt: true),
       );
+      _markPasskey();
       if (r is OZConnectWalletConnected) return r.contractId;
       if (r is OZConnectWalletAmbiguous) {
         if (r.candidates.isEmpty) throw WalletError('err_no_wallet');
@@ -128,65 +127,122 @@ class AnkoraWallet {
     });
   }
 
-  /// XLM balance of this wallet, in stroops (read-only simulation, no prompt).
-  Future<BigInt> balance() async {
+  final ChainReader chain = ChainReader();
+
+  /// XLM balance of this wallet, in stroops (read-only, one RPC call).
+  Future<BigInt> balance() => tokenBalance(AnkoraConfig.nativeToken);
+
+  /// Balance of any Soroban token, in its base units.
+  Future<BigInt> tokenBalance(String token) async {
     final me = address;
     if (me == null) throw WalletError('err_no_wallet');
-    return _guard(() async {
-      final source = await _ensureDeployerExists();
-      final fn = XdrHostFunction.forInvokingContractWithArgs(
-        XdrInvokeContractArgs(
-          XdrSCAddress.forContractId(AnkoraConfig.nativeToken),
-          'balance',
-          <XdrSCVal>[XdrSCVal.forAddressStrKey(me)],
-        ),
-      );
-      final tx = TransactionBuilder(source)
-          .addOperation(InvokeHostFunctionOperation(HostFunction.fromXdr(fn)))
-          .build();
-      final sim = await _rpc.simulateTransaction(SimulateTransactionRequest(tx));
-      if (sim.error != null || sim.resultError != null) {
-        throw WalletError('err_network', sim.resultError ?? sim.error?.message);
-      }
-      final v = sim.results?.first.resultValue;
-      final i128 = v?.i128;
-      if (i128 == null) return BigInt.zero;
-      return (i128.hi.int64 << 64) + i128.lo.uint64;
-    });
+    return _guard(() => chain.balance(token, me));
+  }
+
+  // --- fingerprint memory: one prompt can cover the next step (2 minutes) ---
+  DateTime? _lastPasskey;
+  void _markPasskey() => _lastPasskey = DateTime.now();
+
+  /// Fingerprint check, skipped if the passkey was used in the last 2 minutes
+  /// (e.g. Recovery Kit: add key to C, then the same key to G).
+  Future<void> confirmRecent(Uint8List challenge) async {
+    final last = _lastPasskey;
+    if (last != null && DateTime.now().difference(last) < const Duration(minutes: 2)) return;
+    await confirmWithPasskey(challenge);
   }
 
   /// Send XLM. Fingerprint prompt every time. [amount] is decimal text ("1.5").
-  Future<SendResult> sendXlm({required String to, required String amount}) async {
+  Future<SendResult> sendXlm({required String to, required String amount}) =>
+      sendToken(token: AnkoraConfig.nativeToken, decimals: 7, to: to, amount: amount);
+
+  /// Send any Soroban token from the smart wallet.
+  ///
+  /// Speed: the context rule is given directly (no rule lookups), and as soon
+  /// as the transaction is submitted we poll for it every 0.5 s ourselves
+  /// (the SDK polls every 3 s) and return the moment it is confirmed.
+  Future<SendResult> sendToken({
+    required String token,
+    required int decimals,
+    required String to,
+    required String amount,
+  }) async {
     final recipient = to.trim();
+    final me = address;
+    if (me == null) throw WalletError('err_no_wallet');
     if (!isValidRecipient(recipient)) throw WalletError('err_address');
-    if (recipient == address) throw WalletError('err_self');
+    if (recipient == me) throw WalletError('err_self');
     return _guard(() async {
       // A plain Stellar account (G…) must already exist, or the transfer
-      // fails after the fingerprint. Check first (no prompt, one RPC call).
-      if (StrKey.isValidStellarAccountId(recipient) &&
+      // fails after the fingerprint. Check first (no prompt, one call).
+      if (token == AnkoraConfig.nativeToken &&
+          StrKey.isValidStellarAccountId(recipient) &&
           await _rpc.getAccount(recipient) == null) {
         throw WalletError('err_no_account');
       }
-      final r = await _kit.transactionOperations.transfer(
-        tokenContract: AnkoraConfig.nativeToken,
-        recipient: recipient,
-        amount: amount.trim(),
-        decimals: 7, // XLM: skip one network lookup
-        // Testnet: straight to Soroban RPC (same path as wallet creation),
-        // no extra hop through the relay. Mainnet will use the relay.
-        forceMethod: _method,
-      );
-      if (!r.success) {
-        if ((r.error ?? '').contains('#3002')) throw WalletError('err_needs_repair', r.error);
-        throw WalletError('err_send', r.error);
+      final units = toBaseUnits(amount, decimals);
+      Stopwatch? net;
+      final fast = Completer<String>();
+      final offSigned = _kit.events.on<OZSmartAccountEventTransactionSigned>((_) {
+        _markPasskey();
+        net = Stopwatch()..start();
+      });
+      final offSubmitted = _kit.events.on<OZSmartAccountEventTransactionSubmitted>((e) {
+        if (e.success) _fastPoll(e.hash, fast);
+      });
+      try {
+        final call = _kit.transactionOperations.contractCall(
+          target: token,
+          targetFn: 'transfer',
+          targetArgs: <XdrSCVal>[
+            XdrSCVal.forAddressStrKey(me),
+            XdrSCVal.forAddressStrKey(recipient),
+            XdrSCVal.forI128Parts(BigInt.zero, units),
+          ],
+          forceMethod: _method,
+          resolveContextRuleIds: (entry, index) async => const <int>[0],
+        );
+        call.then((_) {}, onError: (Object _) {}); // may finish after we return
+        final first = await Future.any<Object>(<Future<Object>>[call, fast.future]);
+        String? hash;
+        if (first is String) {
+          hash = first;
+        } else if (first is OZTransactionResult) {
+          if (!first.success) {
+            if ((first.error ?? '').contains('#3002')) throw WalletError('err_needs_repair', first.error);
+            throw WalletError('err_send', first.error);
+          }
+          hash = first.hash;
+        }
+        _markPasskey();
+        return SendResult(hash, networkMs: net?.elapsedMilliseconds);
+      } finally {
+        offSigned();
+        offSubmitted();
       }
-      return SendResult(r.hash);
     });
   }
 
-  // ---------------------------------------------------------------------
-  // v0.2 — Recovery: key list, second passkey, Recovery Kit, restore
-  // ---------------------------------------------------------------------
+  Future<void> _fastPoll(String hash, Completer<String> done) async {
+    for (var i = 0; i < 120 && !done.isCompleted; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      try {
+        final r = await _rpc.getTransaction(hash);
+        if (r.status == GetTransactionResponse.STATUS_SUCCESS) {
+          if (!done.isCompleted) done.complete(hash);
+          return;
+        }
+        if (r.status == GetTransactionResponse.STATUS_FAILED) return; // the SDK reports the error
+      } catch (_) {/* keep polling */}
+    }
+  }
+
+  /// "1.5" with [decimals] → base units.
+  static BigInt toBaseUnits(String amount, int decimals) {
+    final parts = amount.trim().split('.');
+    final whole = BigInt.parse(parts[0]);
+    final frac = parts.length == 2 ? parts[1].padRight(decimals, '0').substring(0, decimals) : ''.padRight(decimals, '0');
+    return whole * BigInt.from(10).pow(decimals) + (frac.isEmpty ? BigInt.zero : BigInt.parse(frac));
+  }
 
   /// Testnet: every write goes straight to Soroban RPC (fee paid by the
   /// public testnet deployer). Mainnet will use the relay.
@@ -282,6 +338,7 @@ class AnkoraWallet {
       );
       final tx = r.transactionResult;
       if (!tx.success) throw WalletError('err_send', tx.error);
+      _markPasskey();
     });
   }
 
@@ -307,6 +364,7 @@ class AnkoraWallet {
       await _ensureOneOfN();
       final r = await _kit.signerManager.addDelegated(contextRuleId: 0, address: backupAddress, forceMethod: _method);
       if (!r.success) throw WalletError('err_send', r.error);
+      _markPasskey();
     });
   }
 
@@ -357,6 +415,7 @@ class AnkoraWallet {
   Future<void> confirmWithPasskey(Uint8List challenge) async {
     return _guard(() async {
       await _passkeys.authenticate(challenge: challenge);
+      _markPasskey();
     });
   }
 
@@ -391,6 +450,8 @@ class AnkoraWallet {
     if (acc == null) throw WalletError('err_network', 'deployer account missing');
     return acc;
   }
+
+  static bool isContractAddress(String a) => StrKey.isValidContractId(a);
 
   static bool isValidRecipient(String a) =>
       StrKey.isValidStellarAccountId(a) || StrKey.isValidContractId(a);

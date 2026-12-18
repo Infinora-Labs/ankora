@@ -4,6 +4,7 @@
 @Tags(['network'])
 library;
 
+import 'package:ankora/chain.dart';
 import 'package:ankora/config.dart';
 import 'package:ankora/g_account.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,5 +57,35 @@ void main() {
       final bal = await ops.balances(a.accountId);
       print('After swap: ${bal.xlm} XLM, ${bal.usdc} USDC');
     }
+  });
+
+  test('history (G via Horizon, C via RPC events), token info, prices', () async {
+    final a = KeyPair.random(), b = KeyPair.random();
+    await ops.openTestAccount(a.accountId);
+    await ops.openTestAccount(b.accountId);
+    await ops.sendXlm(key: a, from: a.accountId, to: b.accountId, amount: '3');
+    await ops.sendXlm(key: a, from: a.accountId, to: AnkoraConfig.webauthnVerifier, amount: '1');
+
+    final gh = await gHistory(ops.sdk, a.accountId);
+    print('G HISTORY: ${gh.length} items: ${gh.map((h) => '${h.kind.name} ${h.amount} ${h.asset} ${h.hash.substring(0, 8)}').join(' | ')}');
+    expect(gh.any((h) => h.kind == TxKind.sent && h.amount.startsWith('3')), isTrue);
+    expect(gh.every((h) => h.hash.length == 64), isTrue, reason: 'full hashes');
+
+    final reader = ChainReader();
+    final ch = await cHistory(reader.rpc, AnkoraConfig.webauthnVerifier);
+    print('C HISTORY (verifier contract): ${ch.length} items, newest: ${ch.isEmpty ? '-' : '${ch.first.kind.name} ${ch.first.amount} from ${ch.first.other}'}');
+    expect(ch.any((h) => h.kind == TxKind.received && h.other == a.accountId), isTrue);
+
+    var sw = Stopwatch()..start();
+    final bal = await reader.balance(AnkoraConfig.nativeToken, a.accountId);
+    print('TIMING read balance: ${sw.elapsedMilliseconds} ms (${bal} stroops)');
+
+    final usdc = ChainReader.usdcContract();
+    final info = await reader.tokenInfo(usdc);
+    print('TOKEN $usdc → ${info.symbol} / ${info.decimals} decimals');
+    expect(info.decimals, 7);
+
+    final p = await Prices.fetch();
+    print('PRICES: ${p == null ? 'unavailable' : 'XLM ₹${p.xlmInr} \$${p.xlmUsd}, USDC ₹${p.usdcInr}'}');
   });
 }

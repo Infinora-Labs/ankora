@@ -3,9 +3,11 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import 'amounts.dart';
+import 'chain.dart';
 import 'g_account.dart';
 import 'i18n.dart';
 import 'ui_common.dart';
@@ -16,13 +18,24 @@ import 'wallet.dart';
 // ---------------------------------------------------------------------------
 
 class SendPage extends StatefulWidget {
-  const SendPage({super.key, required this.l, required this.wallet, required this.g, this.cBalance, this.gXlm});
+  const SendPage({
+    super.key,
+    required this.l,
+    required this.wallet,
+    required this.g,
+    this.cBalance,
+    this.gXlm,
+    this.tokens = const [],
+    this.tokenBalances = const {},
+  });
 
   final L10n l;
   final AnkoraWallet wallet;
   final GAccount g;
   final BigInt? cBalance; // stroops
   final String? gXlm; // decimal text
+  final List<TokenInfo> tokens;
+  final Map<String, BigInt> tokenBalances;
 
   @override
   State<SendPage> createState() => _SendPageState();
@@ -32,9 +45,11 @@ class _SendPageState extends State<SendPage> {
   final _to = TextEditingController();
   final _amount = TextEditingController();
   String _from = 'c';
+  String _asset = 'XLM'; // 'XLM' or a token contract id
   bool _busy = false;
   bool _sent = false;
-  String? _result;
+  SendResult? _result;
+  int? _totalMs;
 
   L10n get l => widget.l;
 
@@ -45,8 +60,12 @@ class _SendPageState extends State<SendPage> {
     super.dispose();
   }
 
+  TokenInfo? get _token => _asset == 'XLM' ? null : widget.tokens.where((t) => t.contract == _asset).firstOrNull;
+  int get _decimals => _token?.decimals ?? 7;
+  String get _symbol => _token?.symbol ?? 'XLM';
+
   BigInt? get _available {
-    if (_from == 'c') return widget.cBalance;
+    if (_from == 'c') return _token == null ? widget.cBalance : widget.tokenBalances[_asset];
     final g = widget.gXlm;
     if (g == null) return null;
     final keep = toStroops(gKeep);
@@ -59,16 +78,29 @@ class _SendPageState extends State<SendPage> {
   Future<void> _paste() async {
     final d = await Clipboard.getData(Clipboard.kTextPlain);
     final t = d?.text?.trim();
-    if (t != null && t.isNotEmpty) setState(() => _to.text = t);
+    if (t != null && t.isNotEmpty) setState(() => _to.text = extractAddress(t) ?? t);
+  }
+
+  Future<void> _scan() async {
+    final code = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => ScanPage(l: l)));
+    if (code == null || !mounted) return;
+    final a = extractAddress(code);
+    if (a == null) {
+      say(context, l.t('err_address'));
+      return;
+    }
+    setState(() => _to.text = a);
   }
 
   void _max() {
     final a = _available;
     if (a == null) return;
-    // leave a little for the network fee
-    final fee = BigInt.from(100000); // 0.01 XLM
-    final v = a > fee ? a - fee : BigInt.zero;
-    setState(() => _amount.text = formatStroops(v).replaceAll(',', ''));
+    var v = a;
+    if (_token == null) {
+      final fee = BigInt.from(100000); // leave 0.01 XLM for the network fee
+      v = a > fee ? a - fee : BigInt.zero;
+    }
+    setState(() => _amount.text = formatStroops(v, decimals: _decimals));
   }
 
   Future<void> _send() async {
@@ -78,7 +110,7 @@ class _SendPageState extends State<SendPage> {
       say(context, l.t('err_address'));
       return;
     }
-    final bad = checkAmount(_amount.text, available: _available);
+    final bad = checkAmount(_amount.text, available: _available, decimals: _decimals);
     if (bad != null) {
       say(context, l.t(bad));
       return;
@@ -89,17 +121,20 @@ class _SendPageState extends State<SendPage> {
     });
     final sw = Stopwatch()..start();
     try {
-      String? hash;
-      if (_from == 'c') {
-        hash = (await widget.wallet.sendXlm(to: to, amount: _amount.text)).hash;
+      final SendResult r;
+      if (_from == 'g') {
+        r = await widget.g.send(to: to, amount: _amount.text);
+      } else if (_token != null) {
+        r = await widget.wallet.sendToken(token: _token!.contract, decimals: _decimals, to: to, amount: _amount.text);
       } else {
-        hash = await widget.g.send(to: to, amount: _amount.text);
+        r = await widget.wallet.sendXlm(to: to, amount: _amount.text);
       }
       sw.stop();
       if (!mounted) return;
       setState(() {
         _sent = true;
-        _result = '${l.t('sent')} · ${seconds(sw)} ${l.t('secs')}\n${l.t('tx')}: ${shortAddress(hash ?? '')}';
+        _result = r;
+        _totalMs = sw.elapsedMilliseconds;
         _amount.clear();
       });
     } catch (e) {
@@ -115,10 +150,9 @@ class _SendPageState extends State<SendPage> {
     final avail = _available;
     return PopScope(
       canPop: !_busy,
-      onPopInvokedWithResult: (didPop, _) {},
       child: Scaffold(
         appBar: AppBar(
-          title: Text(l.t('send')),
+          title: Text(l.t('send_short')),
           leading: BackButton(onPressed: _busy ? null : () => Navigator.pop(context, _sent)),
         ),
         body: SafeArea(
@@ -132,26 +166,47 @@ class _SendPageState extends State<SendPage> {
                   ButtonSegment(value: 'g', label: Text(l.t('g_short'))),
                 ],
                 selected: {_from},
-                onSelectionChanged: _busy ? null : (s) => setState(() => _from = s.first),
+                onSelectionChanged: _busy
+                    ? null
+                    : (s) => setState(() {
+                          _from = s.first;
+                          if (_from == 'g') _asset = 'XLM';
+                        }),
               ),
               const SizedBox(height: 12),
             ],
+            if (_from == 'c' && widget.tokens.isNotEmpty) ...[
+              DropdownButtonFormField<String>(
+                initialValue: _asset,
+                decoration: InputDecoration(labelText: l.t('asset')),
+                items: [
+                  const DropdownMenuItem(value: 'XLM', child: Text('XLM')),
+                  for (final t in widget.tokens) DropdownMenuItem(value: t.contract, child: Text(t.symbol)),
+                ],
+                onChanged: _busy ? null : (v) => setState(() => _asset = v ?? 'XLM'),
+              ),
+              const SizedBox(height: 8),
+            ],
             if (avail != null)
-              Text('${l.t('available')}: ${formatStroops(avail)} XLM', style: Theme.of(context).textTheme.bodySmall),
+              Text('${l.t('available')}: ${formatStroops(avail, decimals: _decimals)} $_symbol',
+                  style: Theme.of(context).textTheme.bodySmall),
             TextField(
               controller: _to,
               autocorrect: false,
               enableSuggestions: false,
               decoration: InputDecoration(
                 labelText: l.t('to'),
-                suffixIcon: IconButton(tooltip: l.t('paste'), icon: const Icon(Icons.content_paste), onPressed: _paste),
+                suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+                  IconButton(tooltip: l.t('scan'), icon: const Icon(Icons.qr_code_scanner), onPressed: _busy ? null : _scan),
+                  IconButton(tooltip: l.t('paste'), icon: const Icon(Icons.content_paste), onPressed: _paste),
+                ]),
               ),
             ),
             TextField(
               controller: _amount,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
-                labelText: l.t('amount'),
+                labelText: '${l.t('how_much')} $_symbol',
                 suffixIcon: TextButton(onPressed: _max, child: Text(l.t('max'))),
               ),
             ),
@@ -159,13 +214,70 @@ class _SendPageState extends State<SendPage> {
             busyButton(busy: _busy, label: l.t('send_btn'), busyLabel: l.t('sending'), onPressed: _send),
             if (_result != null) ...[
               const SizedBox(height: 16),
-              Card(child: Padding(padding: const EdgeInsets.all(12), child: Text(_result!))),
+              TxResultCard(l: l, title: l.t('sent'), hash: _result!.hash, totalMs: _totalMs, networkMs: _result!.networkMs),
               const SizedBox(height: 8),
               OutlinedButton(onPressed: () => Navigator.pop(context, true), child: Text(l.t('done'))),
             ],
           ]),
         ),
       ),
+    );
+  }
+}
+
+/// Finds a Stellar address (G… or C…) inside scanned/pasted text, e.g.
+/// "web+stellar:pay?destination=G…" or a bare address.
+String? extractAddress(String text) {
+  final m = RegExp(r'[GC][A-Z2-7]{55}').firstMatch(text.toUpperCase());
+  final a = m?.group(0);
+  if (a == null) return null;
+  return AnkoraWallet.isValidRecipient(a) ? a : null;
+}
+
+// ---------------------------------------------------------------------------
+// Scan (QR)
+// ---------------------------------------------------------------------------
+
+class ScanPage extends StatefulWidget {
+  const ScanPage({super.key, required this.l});
+
+  final L10n l;
+
+  @override
+  State<ScanPage> createState() => _ScanPageState();
+}
+
+class _ScanPageState extends State<ScanPage> {
+  bool _done = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.l.t('scan'))),
+      body: Stack(children: [
+        MobileScanner(
+          onDetect: (capture) {
+            if (_done) return;
+            for (final b in capture.barcodes) {
+              final v = b.rawValue;
+              if (v != null && v.isNotEmpty) {
+                _done = true;
+                Navigator.of(context).pop(v);
+                return;
+              }
+            }
+          },
+        ),
+        Align(
+          alignment: Alignment.bottomCenter,
+          child: Container(
+            width: double.infinity,
+            color: Colors.black54,
+            padding: const EdgeInsets.all(16),
+            child: Text(widget.l.t('scan_hint'), textAlign: TextAlign.center),
+          ),
+        ),
+      ]),
     );
   }
 }
@@ -253,7 +365,8 @@ class _SwapPageState extends State<SwapPage> {
   bool _busy = false;
   bool _done = false;
   String? _quote;
-  String? _result;
+  SendResult? _result;
+  int? _totalMs;
 
   L10n get l => widget.l;
 
@@ -300,12 +413,13 @@ class _SwapPageState extends State<SwapPage> {
     });
     final sw = Stopwatch()..start();
     try {
-      final hash = await widget.g.swap(xlmToUsdc: _xlmToUsdc, amount: _amount.text);
+      final r = await widget.g.swap(xlmToUsdc: _xlmToUsdc, amount: _amount.text);
       sw.stop();
       if (mounted) {
         setState(() {
           _done = true;
-          _result = '${l.t('swapped')} · ${seconds(sw)} ${l.t('secs')}\n${l.t('tx')}: ${shortAddress(hash)}';
+          _result = r;
+          _totalMs = sw.elapsedMilliseconds;
           _amount.clear();
           _quote = null;
         });
@@ -361,9 +475,142 @@ class _SwapPageState extends State<SwapPage> {
             busyButton(busy: _busy, label: l.t('swap_btn'), busyLabel: l.t('swapping'), onPressed: _swap),
             if (_result != null) ...[
               const SizedBox(height: 16),
-              Card(child: Padding(padding: const EdgeInsets.all(12), child: Text(_result!))),
+              TxResultCard(l: l, title: l.t('swapped'), hash: _result!.hash, totalMs: _totalMs, networkMs: _result!.networkMs),
             ],
           ],
+        ]),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// History (transaction report)
+// ---------------------------------------------------------------------------
+
+class HistoryPage extends StatefulWidget {
+  const HistoryPage({super.key, required this.l, required this.wallet, required this.g});
+
+  final L10n l;
+  final AnkoraWallet wallet;
+  final GAccount g;
+
+  @override
+  State<HistoryPage> createState() => _HistoryPageState();
+}
+
+class _HistoryPageState extends State<HistoryPage> {
+  String _which = 'c';
+  bool _loading = false;
+  List<HistoryItem>? _items;
+  String? _error;
+
+  L10n get l => widget.l;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final List<HistoryItem> items;
+      if (_which == 'g') {
+        final id = widget.g.id;
+        items = id == null ? [] : await gHistory(widget.g.ops.sdk, id);
+      } else {
+        final c = widget.wallet.address;
+        items = c == null ? [] : await cHistory(widget.wallet.chain.rpc, c);
+      }
+      if (mounted) setState(() => _items = items);
+    } catch (e) {
+      if (mounted) setState(() => _error = '${l.t('err_network')}\n$e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  IconData _icon(TxKind k) => switch (k) {
+        TxKind.sent => Icons.north_east,
+        TxKind.received => Icons.south_west,
+        TxKind.swap => Icons.swap_horiz,
+        TxKind.opened => Icons.add_circle_outline,
+        TxKind.other => Icons.receipt_long,
+      };
+
+  String _label(TxKind k) => switch (k) {
+        TxKind.sent => l.t('h_sent'),
+        TxKind.received => l.t('h_received'),
+        TxKind.swap => l.t('swap'),
+        TxKind.opened => l.t('h_opened'),
+        TxKind.other => l.t('tx'),
+      };
+
+  String _short(String? a) => a == null || a.length < 14 ? (a ?? '') : '${a.substring(0, 6)}…${a.substring(a.length - 6)}';
+
+  String _time(String iso) {
+    final t = DateTime.tryParse(iso)?.toLocal();
+    if (t == null) return iso;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(t.day)}/${two(t.month)}/${t.year} ${two(t.hour)}:${two(t.minute)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = _items;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(l.t('history')),
+        actions: [IconButton(onPressed: _loading ? null : _load, icon: const Icon(Icons.refresh))],
+      ),
+      body: SafeArea(
+        child: ListView(padding: const EdgeInsets.all(16), children: [
+          if (widget.g.exists)
+            SegmentedButton<String>(
+              segments: [
+                ButtonSegment(value: 'c', label: Text(l.t('c_short'))),
+                ButtonSegment(value: 'g', label: Text(l.t('g_short'))),
+              ],
+              selected: {_which},
+              onSelectionChanged: _loading
+                  ? null
+                  : (s) {
+                      setState(() {
+                        _which = s.first;
+                        _items = null;
+                      });
+                      _load();
+                    },
+            ),
+          const SizedBox(height: 8),
+          Text(_which == 'c' ? l.t('h_c_note') : l.t('h_g_note'), style: Theme.of(context).textTheme.bodySmall),
+          if (_loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
+          if (_error != null) Padding(padding: const EdgeInsets.all(12), child: SelectableText(_error!)),
+          if (!_loading && items != null && items.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Text(l.t('h_empty'))),
+          if (items != null)
+            for (final it in items)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Icon(_icon(it.kind), size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text('${_label(it.kind)}  ${it.amount} ${it.asset}', style: Theme.of(context).textTheme.titleSmall)),
+                    ]),
+                    if (it.extra != null) Text(it.extra!),
+                    if (it.other != null) Text('${it.kind == TxKind.sent ? l.t('h_to') : l.t('h_from')}: ${_short(it.other)}'),
+                    Text(_time(it.time), style: Theme.of(context).textTheme.bodySmall),
+                    SelectableText(it.hash, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
+                    HashButtons(l: l, hash: it.hash),
+                  ]),
+                ),
+              ),
         ]),
       ),
     );

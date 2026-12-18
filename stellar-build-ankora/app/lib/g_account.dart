@@ -20,7 +20,7 @@ import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart';
 
 import 'amounts.dart';
 import 'config.dart';
-import 'wallet.dart' show WalletError;
+import 'wallet.dart' show SendResult, WalletError;
 
 /// Balances of the G account (decimal text, as Horizon gives them).
 class GBalances {
@@ -233,14 +233,35 @@ class GAccount {
   final GOps ops;
 
   static const _store = FlutterSecureStorage();
-  static const _kId = 'ankora_g_id';
-  static const _kKey = 'ankora_g_key';
+  // v0.3 kept one G per phone; v0.4 keeps one G per smart wallet.
+  static const _legacyId = 'ankora_g_id';
+  static const _legacyKey = 'ankora_g_key';
+
+  String? _wallet; // the smart wallet (C…) this G belongs to
+  String get _kId => 'ankora_g_id_$_wallet';
+  String get _kKey => 'ankora_g_key_$_wallet';
 
   String? id;
   bool get exists => id != null;
 
-  Future<void> restore() async {
+  /// Switch to the G account of smart wallet [walletAddress] (null = none).
+  /// The old single phone-wide G (v0.3) moves to the first wallet opened.
+  Future<void> useWallet(String? walletAddress) async {
+    _wallet = walletAddress;
+    id = null;
+    if (walletAddress == null) return;
     id = await _store.read(key: _kId);
+    if (id == null) {
+      final oldId = await _store.read(key: _legacyId);
+      final oldKey = await _store.read(key: _legacyKey);
+      if (oldId != null && oldKey != null) {
+        await _store.write(key: _kKey, value: oldKey);
+        await _store.write(key: _kId, value: oldId);
+        id = oldId;
+      }
+      await _store.delete(key: _legacyId);
+      await _store.delete(key: _legacyKey);
+    }
   }
 
   Future<KeyPair> _unlock() async {
@@ -251,6 +272,7 @@ class GAccount {
   }
 
   Future<void> _save(String accountId, KeyPair key) async {
+    if (_wallet == null) throw WalletError('err_no_wallet');
     await _store.write(key: _kKey, value: key.secretSeed);
     await _store.write(key: _kId, value: accountId);
     id = accountId;
@@ -278,7 +300,7 @@ class GAccount {
     return ops.balances(me);
   }
 
-  Future<String> send({required String to, required String amount}) async {
+  Future<SendResult> send({required String to, required String amount}) async {
     final me = id;
     if (me == null) throw WalletError('err_no_wallet');
     final recipient = to.trim();
@@ -287,14 +309,18 @@ class GAccount {
       throw WalletError('err_no_account');
     }
     final key = await _unlock();
-    return ops.sendXlm(key: key, from: me, to: recipient, amount: amount);
+    final sw = Stopwatch()..start();
+    final hash = await ops.sendXlm(key: key, from: me, to: recipient, amount: amount);
+    return SendResult(hash, networkMs: sw.elapsedMilliseconds);
   }
 
-  Future<String> swap({required bool xlmToUsdc, required String amount}) async {
+  Future<SendResult> swap({required bool xlmToUsdc, required String amount}) async {
     final me = id;
     if (me == null) throw WalletError('err_no_wallet');
     final key = await _unlock();
-    return ops.swap(key: key, account: me, xlmToUsdc: xlmToUsdc, amount: amount);
+    final sw = Stopwatch()..start();
+    final hash = await ops.swap(key: key, account: me, xlmToUsdc: xlmToUsdc, amount: amount);
+    return SendResult(hash, networkMs: sw.elapsedMilliseconds);
   }
 
   /// Recovery Kit step: the new backup key also guards the G account.
