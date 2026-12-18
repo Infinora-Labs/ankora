@@ -154,3 +154,17 @@ the network's floor; under 3 s is not possible for a confirmed transaction.
 - Swap: rate, market price (CoinGecko) comparison, >5 % warning; **Ankora fee → treasury** in the
   same transaction (`--dart-define=ANKORA_TREASURY=G…`, `ANKORA_SWAP_FEE_BPS`, default 30 = 0.30 %);
   off until a treasury is set. CI proves it: 0.5 % of 10 XLM → treasury got exactly 0.05 XLM.
+
+## v0.6 (19 Dec 2026)
+
+- **Many wallets** in one app (registry: contract id + passkey credential id + name, max 25);
+  header switcher, rename, "new / open another"; after lock, a saved wallet opens with the fingerprint.
+- Header: logo top-left, wallet name in the middle, 🔔 notification centre (balance in/out, backup
+  reminder; in-app only) on the right.
+- **W addresses** (Protocol 30 "Bell", CAP-84 muxed contract addresses) accepted for sending.
+- Swap pairs XLM ↔ USDC and **XLM ↔ TINP**; Ankora fee always in XLM to the treasury
+  (testnet treasury = owner's testnet G). Horizon 504 timeouts no longer error: the hash is polled.
+- **Pool page**: reserves, price, my share, add (other side automatic) / remove (10–100 %).
+- Testnet **TINP** test points: issuer `GBTHKWLMUBM77SLH3ZK4E5P6S3VGLCNKMAVYKUMMDL63H7ULCAQRKNG4`
+  (locked, fixed supply 10,000,000), XLM/TINP pool seeded 40,000 XLM / 400,000 TINP.
+- CI testnet check: fee to treasury from both directions, TINP swaps, pool deposit + withdraw.
