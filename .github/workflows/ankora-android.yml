@@ -63,12 +63,18 @@ jobs:
 
       - name: Release key (only if the secrets exist)
         env:
+          SEED: ${{ secrets.ANKORA_SIGNING_SEED }}
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KS_B64" ]; then
+          if [ -n "$SEED" ]; then
+            # Same phrase -> same key -> same fingerprint (see tools/derive_keystore.py)
+            python3 -m pip install --quiet "cryptography>=43"
+            ANKORA_SIGNING_SEED="$SEED" python3 -I ../tools/derive_keystore.py android/app/upload.jks
+            echo "Using the stable testnet key (from ANKORA_SIGNING_SEED)."
+          elif [ -n "$KS_B64" ]; then
             echo "$KS_B64" | base64 -d > android/app/upload.jks
             printf 'storeFile=upload.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$KS_PASS" "$KEY_ALIAS" "$KEY_PASS" > android/key.properties
             echo "Using the release key."
