@@ -178,7 +178,7 @@ Future<List<HistoryItem>> gHistory(StellarSDK sdk, String account, {int limit = 
 
 /// Smart wallet (C): XLM token transfer events from Soroban RPC
 /// (RPC keeps about the last 7 days).
-Future<List<HistoryItem>> cHistory(SorobanServer rpc, String contract, {String? token}) async {
+Future<List<HistoryItem>> cHistory(SorobanServer rpc, String contract, {String? token, int want = 50}) async {
   final t = token ?? AnkoraConfig.nativeToken;
   final latest = (await rpc.getLatestLedger()).sequence ?? 0;
   final transfer = XdrSCVal.forSymbol('transfer').toBase64EncodedXdrString();
@@ -189,19 +189,37 @@ Future<List<HistoryItem>> cHistory(SorobanServer rpc, String contract, {String? 
       TopicFilter([transfer, '*', me, '*']),
     ]),
   ];
-  GetEventsResponse? res;
-  for (final back in const [110000, 17000, 2000]) {
-    try {
-      res = await rpc.getEvents(GetEventsRequest(
-        startLedger: latest > back ? latest - back : 1,
-        filters: filters,
-        paginationOptions: PaginationOptions(limit: 100),
-      ));
-      if (res.error == null) break;
-    } catch (_) {/* try a shorter window */}
+  // RPC scans a limited range per request, so walk back one ~day chunk at a
+  // time (newest first) and follow the cursor inside each chunk.
+  const chunk = 17000;
+  final events = <EventInfo>[];
+  for (var end = latest + 1, n = 0; n < 7 && events.length < want; n++, end -= chunk) {
+    final start = end - chunk < 1 ? 1 : end - chunk;
+    final part = <EventInfo>[];
+    String? cursor;
+    for (var page = 0; page < 6; page++) {
+      GetEventsResponse r;
+      try {
+        r = await rpc.getEvents(GetEventsRequest(
+          startLedger: cursor == null ? start : null,
+          endLedger: cursor == null ? end : null,
+          filters: filters,
+          paginationOptions: PaginationOptions(limit: 100, cursor: cursor),
+        ));
+      } catch (_) {
+        break;
+      }
+      if (r.error != null) break; // e.g. older than the RPC keeps
+      final got = r.events ?? const <EventInfo>[];
+      part.addAll(got);
+      if (got.length < 100 || r.cursor == null) break;
+      cursor = r.cursor;
+    }
+    events.addAll(part.reversed); // newest first
+    if (start == 1) break;
   }
   final out = <HistoryItem>[];
-  for (final e in res?.events ?? const <EventInfo>[]) {
+  for (final e in events.take(want)) {
     if (e.topic.length < 3) continue;
     final from = _addr(e.topic[1]);
     final to = _addr(e.topic[2]);
@@ -216,7 +234,7 @@ Future<List<HistoryItem>> cHistory(SorobanServer rpc, String contract, {String? 
       other: sent ? to : from,
     ));
   }
-  return out.reversed.toList(); // newest first
+  return out; // newest first
 }
 
 String? _addr(String b64) {
