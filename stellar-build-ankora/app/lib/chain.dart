@@ -189,34 +189,34 @@ Future<List<HistoryItem>> cHistory(SorobanServer rpc, String contract, {String? 
       TopicFilter([transfer, '*', me, '*']),
     ]),
   ];
-  // RPC scans a limited range per request, so walk back one ~day chunk at a
-  // time (newest first) and follow the cursor inside each chunk.
-  const chunk = 17000;
+  // RPC scans only a limited ledger range per request (a long range comes
+  // back cut short), so ask in small windows, newest first, 6 at a time.
+  const window = 4000; // ~5.5 hours of ledgers
   final events = <EventInfo>[];
-  for (var end = latest + 1, n = 0; n < 7 && events.length < want; n++, end -= chunk) {
-    final start = end - chunk < 1 ? 1 : end - chunk;
-    final part = <EventInfo>[];
-    String? cursor;
-    for (var page = 0; page < 6; page++) {
-      GetEventsResponse r;
-      try {
-        r = await rpc.getEvents(GetEventsRequest(
-          startLedger: cursor == null ? start : null,
-          endLedger: cursor == null ? end : null,
-          filters: filters,
-          paginationOptions: PaginationOptions(limit: 100, cursor: cursor),
-        ));
-      } catch (_) {
-        break;
-      }
-      if (r.error != null) break; // e.g. older than the RPC keeps
-      final got = r.events ?? const <EventInfo>[];
-      part.addAll(got);
-      if (got.length < 100 || r.cursor == null) break;
-      cursor = r.cursor;
+  var end = latest + 1;
+  for (var round = 0; round < 5 && events.length < want && end > 1; round++) {
+    final ranges = <List<int>>[];
+    for (var i = 0; i < 6 && end > 1; i++) {
+      final start = end - window < 1 ? 1 : end - window;
+      ranges.add([start, end]);
+      end = start;
     }
-    events.addAll(part.reversed); // newest first
-    if (start == 1) break;
+    final parts = await Future.wait(ranges.map((r) async {
+      try {
+        final res = await rpc.getEvents(GetEventsRequest(
+          startLedger: r[0],
+          endLedger: r[1],
+          filters: filters,
+          paginationOptions: PaginationOptions(limit: 1000),
+        ));
+        return res.error == null ? (res.events ?? const <EventInfo>[]) : const <EventInfo>[];
+      } catch (_) {
+        return const <EventInfo>[];
+      }
+    }));
+    for (final p in parts) {
+      events.addAll(p.reversed); // newest first within each window
+    }
   }
   final out = <HistoryItem>[];
   for (final e in events.take(want)) {
