@@ -10,6 +10,8 @@
 /// - Fees are paid by the Ankora relay; the relay never holds user keys.
 library;
 
+import 'dart:typed_data';
+
 import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart';
 
 import 'config.dart';
@@ -38,9 +40,10 @@ class SendResult {
 }
 
 class AnkoraWallet {
-  AnkoraWallet._(this._kit);
+  AnkoraWallet._(this._kit, this._passkeys);
 
   final OZSmartAccountKit _kit;
+  final PlatformWebAuthnProvider _passkeys;
 
   /// Our own RPC client for read-only calls (the kit's one is SDK-internal).
   final SorobanServer _rpc = SorobanServer(AnkoraConfig.rpcUrl);
@@ -48,21 +51,22 @@ class AnkoraWallet {
   /// Builds the kit. Must run on the main isolate (Credential Manager needs
   /// the foreground Activity).
   static AnkoraWallet create() {
+    final passkeys = PlatformWebAuthnProvider(
+      rpId: AnkoraConfig.rpId,
+      rpName: AnkoraConfig.rpName,
+      // null = the phone's own lock (fingerprint / face / PIN) OR a
+      // security key / another phone, so a second device can be added.
+    );
     final config = OZSmartAccountConfig(
       rpcUrl: AnkoraConfig.rpcUrl,
       networkPassphrase: Network.TESTNET.networkPassphrase,
       accountWasmHash: AnkoraConfig.accountWasmHash,
       webauthnVerifierAddress: AnkoraConfig.webauthnVerifier,
-      webauthnProvider: PlatformWebAuthnProvider(
-        rpId: AnkoraConfig.rpId,
-        rpName: AnkoraConfig.rpName,
-        // null = the phone's own lock (fingerprint / face / PIN) OR a
-        // security key / another phone, so a second device can be added.
-      ),
+      webauthnProvider: passkeys,
       storage: OZPlatformStorageAdapter(),
       relayerUrl: AnkoraConfig.relayerUrl,
     );
-    return AnkoraWallet._(OZSmartAccountKit.create(config: config));
+    return AnkoraWallet._(OZSmartAccountKit.create(config: config), passkeys);
   }
 
   bool get isConnected => _kit.isConnected;
@@ -271,6 +275,25 @@ class AnkoraWallet {
       await Future<void>.delayed(const Duration(seconds: 2));
     }
     throw WalletError('err_network', 'account not visible yet');
+  }
+
+  /// Fingerprint check with this phone's passkey (nothing is signed on
+  /// Stellar). Guards the G account's key.
+  Future<void> confirmWithPasskey(Uint8List challenge) async {
+    return _guard(() async {
+      await _passkeys.authenticate(challenge: challenge);
+    });
+  }
+
+  /// The Recovery Kit backup keys (G… ids) on the wallet.
+  Future<List<String>> backupKeyIds() async {
+    if (address == null) return const [];
+    return _guard(() async {
+      final rules = await _kit.contextRuleManager.listContextRules();
+      final rule = rules.where((r) => r.id == 0).firstOrNull;
+      if (rule == null) return const <String>[];
+      return [for (final sgn in rule.signers) if (sgn is OZDelegatedSigner) sgn.address];
+    });
   }
 
   /// Forget the session on this phone (the wallet itself stays on Stellar;

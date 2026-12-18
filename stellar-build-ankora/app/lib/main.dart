@@ -1,13 +1,15 @@
-/// Ankora mobile v0.1 (Stellar TESTNET) — Infinora Labs, Apache-2.0.
+/// Ankora mobile v0.3 (Stellar TESTNET) — Infinora Labs, Apache-2.0.
 library;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'amounts.dart';
 import 'config.dart';
+import 'g_account.dart';
 import 'i18n.dart';
+import 'pages.dart';
 import 'recovery_ui.dart';
+import 'ui_common.dart';
 import 'wallet.dart';
 
 void main() {
@@ -55,65 +57,32 @@ class WalletHome extends StatefulWidget {
 
 class _WalletHomeState extends State<WalletHome> {
   late final AnkoraWallet _w = AnkoraWallet.create();
+  late final GAccount _g = GAccount(gate: () => _w.confirmWithPasskey(GAccount.challenge()));
   final _name = TextEditingController();
-  final _to = TextEditingController();
-  final _amount = TextEditingController();
 
   bool _starting = true;
   String? _busy; // i18n key of the running step
   BigInt? _balance;
+  GBalances? _gBal;
   KeyCount? _keys;
-  String? _lastTx;
 
   L10n get l => widget.l;
 
   @override
   void initState() {
     super.initState();
-    _w.restore().then((ok) {
+    Future.wait([_w.restore(), _g.restore().then((_) => true)]).then((r) {
       if (!mounted) return;
       setState(() => _starting = false);
-      if (ok) _refresh();
+      if (r.first == true) _refresh();
     });
   }
 
   @override
   void dispose() {
     _name.dispose();
-    _to.dispose();
-    _amount.dispose();
     super.dispose();
   }
-
-  void _say(String text) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-  }
-
-  /// Error with its technical reason, so a screenshot tells us what broke.
-  void _showError(Object e) {
-    final detail = e is WalletError ? e.detail : e.toString();
-    if (detail == null || detail.isEmpty || !mounted) {
-      _say(_err(e));
-      return;
-    }
-    final short = detail.length > 400 ? '${detail.substring(0, 400)}…' : detail;
-    showDialog<void>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: Text(_err(e)),
-        content: SingleChildScrollView(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Text(l.t('err_detail'), style: Theme.of(context).textTheme.labelMedium),
-            const SizedBox(height: 6),
-            SelectableText(short, style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
-          ]),
-        ),
-        actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(l.t('ok')))],
-      ),
-    );
-  }
-
-  String _err(Object e) => e is WalletError ? l.t(e.key) : l.t('err_network');
 
   Future<void> _run(String busyKey, Future<void> Function() job) async {
     if (_busy != null) return; // one action at a time
@@ -121,20 +90,24 @@ class _WalletHomeState extends State<WalletHome> {
     try {
       await job();
     } catch (e) {
-      _showError(e);
+      if (mounted) await showWalletError(context, l, e);
     } finally {
       if (mounted) setState(() => _busy = null);
     }
   }
 
+  /// Balances and key list load at the same time.
   Future<void> _refresh() async {
-    // Balance and key list load at the same time.
     await Future.wait([
       _w.balance().then((b) {
         if (mounted) setState(() => _balance = b);
       }).catchError((Object e) {
-        _say(_err(e));
+        if (mounted) say(context, errText(l, e));
       }),
+      if (_g.exists)
+        _g.balances().then((b) {
+          if (mounted) setState(() => _gBal = b);
+        }).catchError((Object _) {}),
       _w.keyCount().then((k) {
         if (mounted) setState(() => _keys = k);
       }).catchError((Object _) {/* shown as "…" */}),
@@ -143,10 +116,8 @@ class _WalletHomeState extends State<WalletHome> {
 
   Future<void> _openPage(Widget page) async {
     final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => page));
-    if (changed == true && mounted) {
-      setState(() {});
-      await _refresh();
-    }
+    if (mounted) setState(() {});
+    if (changed == true && mounted) await _refresh();
   }
 
   @override
@@ -159,28 +130,31 @@ class _WalletHomeState extends State<WalletHome> {
       body: SafeArea(
         child: _starting
             ? const Center(child: CircularProgressIndicator())
-            : ListView(
-                padding: const EdgeInsets.all(20),
-                children: [
-                  if (AnkoraConfig.isTestnet)
-                    Card(
-                      color: Colors.orange.shade900,
-                      child: Padding(padding: const EdgeInsets.all(10), child: Text(l.t('testnet'))),
-                    ),
-                  const SizedBox(height: 12),
-                  if (_busy != null)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Row(children: [
-                          const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
-                          const SizedBox(width: 12),
-                          Expanded(child: Text(l.t(_busy!))),
-                        ]),
+            : RefreshIndicator(
+                onRefresh: _w.isConnected ? _refresh : () async {},
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    if (AnkoraConfig.isTestnet)
+                      Card(
+                        color: Colors.orange.shade900,
+                        child: Padding(padding: const EdgeInsets.all(10), child: Text(l.t('testnet'))),
                       ),
-                    ),
-                  if (!_w.isConnected) ..._welcome() else ..._wallet(),
-                ],
+                    if (_busy != null)
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Row(children: [
+                            const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                            const SizedBox(width: 12),
+                            Expanded(child: Text(l.t(_busy!))),
+                          ]),
+                        ),
+                      ),
+                    const SizedBox(height: 8),
+                    if (!_w.isConnected) ..._welcome() else ..._wallet(),
+                  ],
+                ),
               ),
       ),
     );
@@ -192,6 +166,7 @@ class _WalletHomeState extends State<WalletHome> {
         TextField(controller: _name, maxLength: 40, decoration: InputDecoration(labelText: l.t('name'))),
         const SizedBox(height: 8),
         FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
           onPressed: _busy != null
               ? null
               : () => _run('creating', () async {
@@ -203,6 +178,7 @@ class _WalletHomeState extends State<WalletHome> {
         ),
         const SizedBox(height: 10),
         OutlinedButton(
+          style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
           onPressed: _busy != null
               ? null
               : () => _run('opening', () async {
@@ -214,86 +190,145 @@ class _WalletHomeState extends State<WalletHome> {
         ),
         const SizedBox(height: 10),
         TextButton(
-          onPressed: _busy != null ? null : () => _openPage(RestorePage(wallet: _w, l: l)),
+          onPressed: _busy != null ? null : () => _openPage(RestorePage(wallet: _w, g: _g, l: l)),
           child: Text(l.t('restore_title')),
         ),
       ];
 
-  List<Widget> _wallet() {
-    final addr = _w.address ?? '';
-    return [
-      Text(l.t('address'), style: Theme.of(context).textTheme.labelLarge),
-      SelectableText(addr, style: const TextStyle(fontFamily: 'monospace')),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton.icon(
-          icon: const Icon(Icons.copy, size: 18),
-          label: Text(l.t('copy')),
-          onPressed: () async {
-            await Clipboard.setData(ClipboardData(text: addr));
-            _say(l.t('copied'));
-          },
-        ),
-      ),
-      const Divider(),
-      Row(children: [
-        Expanded(
-          child: Text(
-            '${l.t('balance')}: ${_balance == null ? '…' : formatStroops(_balance!)} XLM',
-            style: Theme.of(context).textTheme.titleLarge,
+  Widget _bigAction(IconData icon, String label, VoidCallback? onTap) => Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: FilledButton.tonal(
+            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+            onPressed: onTap,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(icon), const SizedBox(height: 4), Text(label)]),
           ),
         ),
-        IconButton(tooltip: l.t('refresh'), onPressed: _refresh, icon: const Icon(Icons.refresh)),
+      );
+
+  List<Widget> _wallet() {
+    final addr = _w.address ?? '';
+    final t = Theme.of(context).textTheme;
+    final free = _busy == null;
+    return [
+      // Smart wallet (C)
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(child: Text(l.t('c_title'), style: t.labelLarge)),
+              IconButton(tooltip: l.t('refresh'), onPressed: free ? _refresh : null, icon: const Icon(Icons.refresh)),
+            ]),
+            Text('${_balance == null ? '…' : formatStroops(_balance!)} XLM', style: t.headlineMedium),
+            AddressLine(address: addr, l: l),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 8),
+      Row(children: [
+        _bigAction(Icons.north_east, l.t('send_short'), free
+            ? () => _openPage(SendPage(l: l, wallet: _w, g: _g, cBalance: _balance, gXlm: _gBal?.xlm))
+            : null),
+        _bigAction(Icons.qr_code, l.t('receive'), free
+            ? () => _openPage(ReceivePage(l: l, cAddress: addr, gAddress: _g.id))
+            : null),
+        _bigAction(Icons.swap_horiz, l.t('swap'), free ? () => _openPage(SwapPage(l: l, g: _g)) : null),
       ]),
-      const Divider(),
+      const SizedBox(height: 12),
+      ..._gCard(),
+      const SizedBox(height: 12),
       ..._security(),
-      const Divider(),
-      Text(l.t('send'), style: Theme.of(context).textTheme.titleMedium),
-      TextField(
-        controller: _to,
-        autocorrect: false,
-        enableSuggestions: false,
-        decoration: InputDecoration(labelText: l.t('to')),
-      ),
-      TextField(
-        controller: _amount,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        decoration: InputDecoration(labelText: l.t('amount')),
-      ),
-      const SizedBox(height: 10),
-      FilledButton(
-        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-        onPressed: _busy != null ? null : _send,
-        child: _busy == 'sending'
-            ? Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
-                const SizedBox(width: 10),
-                Text(l.t('sending')),
-              ])
-            : Text(l.t('send_btn')),
-      ),
-      if (_lastTx != null) ...[
-        const SizedBox(height: 10),
-        Text('${l.t('sent')}  ${l.t('tx')}: ${shortAddress(_lastTx!)}'),
-        SelectableText('${AnkoraConfig.explorer}/tx/$_lastTx', style: const TextStyle(fontSize: 12)),
-      ],
-      const Divider(height: 40),
+      const Divider(height: 32),
       OutlinedButton(
-        onPressed: _busy != null
-            ? null
-            : () async {
+        onPressed: free
+            ? () async {
                 await _w.lock();
                 if (mounted) setState(() => _balance = null);
-              },
+              }
+            : null,
         child: Text(l.t('lock')),
       ),
-      Text(l.t('lock_hint'), style: Theme.of(context).textTheme.bodySmall),
+      Text(l.t('lock_hint'), style: t.bodySmall),
     ];
+  }
+
+  // Plain G account
+  List<Widget> _gCard() {
+    final t = Theme.of(context).textTheme;
+    final free = _busy == null;
+    final gid = _g.id;
+    if (gid == null) {
+      return [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(l.t('g_title'), style: t.labelLarge),
+              const SizedBox(height: 4),
+              Text(l.t('g_hint'), style: t.bodySmall),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: free
+                    ? () => _run('g_creating', () async {
+                          final backups = await _w.backupKeyIds();
+                          await _g.create(backups);
+                          if (mounted) setState(() {});
+                          await _refresh();
+                        })
+                    : null,
+                child: Text(l.t('g_create')),
+              ),
+            ]),
+          ),
+        ),
+      ];
+    }
+    final b = _gBal;
+    return [
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(l.t('g_title'), style: t.labelLarge),
+            Text('${b?.xlm ?? '…'} XLM${b?.usdc == null ? '' : '   ·   ${b!.usdc} USDC'}', style: t.titleLarge),
+            AddressLine(address: gid, l: l),
+            Text(l.t('g_warn'), style: t.bodySmall),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: free ? _moveToC : null,
+              child: Text(l.t('g_move')),
+            ),
+          ]),
+        ),
+      ),
+    ];
+  }
+
+  Future<void> _moveToC() async {
+    final b = _gBal;
+    final c = _w.address;
+    if (b == null || c == null) return;
+    final have = toStroops(b.xlm);
+    final keep = toStroops(AnkoraConfig.gKeepXlm);
+    if (have <= keep) {
+      say(context, l.t('g_none_to_move'));
+      return;
+    }
+    final amount = formatStroops(have - keep);
+    final sw = Stopwatch()..start();
+    await _run('g_moving', () async {
+      await _g.send(to: c, amount: amount);
+      sw.stop();
+      if (mounted) say(context, '${l.t('g_moved')} ($amount XLM · ${seconds(sw)} ${l.t('secs')})');
+      await _refresh();
+    });
   }
 
   List<Widget> _security() {
     final k = _keys;
     final one = k != null && k.total < 2;
+    final free = _busy == null;
     return [
       Text(l.t('sec_title'), style: Theme.of(context).textTheme.titleMedium),
       Text(k == null ? '…' : '${l.t('sec_passkeys')}: ${k.passkeys}   ·   ${l.t('sec_backups')}: ${k.backups}'),
@@ -305,47 +340,20 @@ class _WalletHomeState extends State<WalletHome> {
       const SizedBox(height: 6),
       Wrap(spacing: 8, runSpacing: 8, children: [
         OutlinedButton(
-          onPressed: _busy != null ? null : () => _openPage(RecoveryKitPage(wallet: _w, l: l)),
+          onPressed: free ? () => _openPage(RecoveryKitPage(wallet: _w, g: _g, l: l)) : null,
           child: Text(l.t('kit_title')),
         ),
         OutlinedButton(
-          onPressed: _busy != null
-              ? null
-              : () => _run('adding_passkey', () async {
+          onPressed: free
+              ? () => _run('adding_passkey', () async {
                     await _w.addPasskey(l.t('backup_device'));
-                    _say(l.t('passkey_added'));
+                    if (mounted) say(context, l.t('passkey_added'));
                     await _refresh();
-                  }),
+                  })
+              : null,
           child: Text(l.t('add_passkey')),
         ),
       ]),
     ];
-  }
-
-  Future<void> _send() async {
-    FocusScope.of(context).unfocus(); // close the keyboard so the screen stays visible
-    final to = _to.text.trim();
-    if (!AnkoraWallet.isValidRecipient(to)) {
-      _say(l.t('err_address'));
-      return;
-    }
-    final bad = checkAmount(_amount.text, available: _balance);
-    if (bad != null) {
-      _say(l.t(bad));
-      return;
-    }
-    final sentStroops = toStroops(_amount.text);
-    await _run('sending', () async {
-      final r = await _w.sendXlm(to: to, amount: _amount.text);
-      if (!mounted) return;
-      setState(() {
-        _lastTx = r.hash;
-        _amount.clear();
-        // Show the new balance at once; _refresh confirms it from the network.
-        if (_balance != null) _balance = _balance! - sentStroops;
-      });
-      _say(l.t('sent'));
-      await _refresh();
-    });
   }
 }

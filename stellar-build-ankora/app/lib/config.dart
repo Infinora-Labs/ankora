@@ -40,6 +40,17 @@ class AnkoraConfig {
   static const String nativeToken =
       'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC';
 
+  /// Horizon (classic accounts, DEX paths) — used by the plain G account.
+  static const String horizonUrl = 'https://horizon-testnet.stellar.org';
+
+  /// Swap prototype: Circle's USDC on testnet (classic asset, DEX).
+  static const String usdcCode = 'USDC';
+  static const String usdcIssuer = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+
+  /// XLM kept in the G account so it stays open (base reserve + signers +
+  /// trustline) and can pay its own fees.
+  static const String gKeepXlm = '3';
+
   static const String explorer = 'https://stellar.expert/explorer/testnet';
 
   static const bool isTestnet = true;

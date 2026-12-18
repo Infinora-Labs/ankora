@@ -59,7 +59,12 @@ jobs:
         run: flutter analyze --no-fatal-infos
 
       - name: Unit tests
-        run: flutter test
+        run: flutter test --exclude-tags network
+
+      - name: Testnet check (real network, G account + swap)
+        continue-on-error: true
+        timeout-minutes: 8
+        run: flutter test --tags network --reporter expanded
 
       - name: Release key (only if the secrets exist)
         env:

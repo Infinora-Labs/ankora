@@ -3,7 +3,7 @@
 name: ankora
 description: Ankora — passkey smart wallet on Stellar (testnet). Non-custodial; no seed phrase.
 publish_to: none
-version: 0.2.1+3
+version: 0.3.0+4
 
 environment:
   sdk: ">=3.8.0 <4.0.0"
@@ -15,6 +15,10 @@ dependencies:
   # Official Stellar SDK (Soneso): OpenZeppelin smart accounts + WebAuthn passkeys
   # on Android/iOS/Web, encrypted platform storage, relayer client.
   stellar_flutter_sdk: ^3.14.0
+  # v0.3: the plain G account's key, in Android Keystore-encrypted storage.
+  flutter_secure_storage: ^9.2.4
+  # v0.3: "Receive" QR code (pure Dart, no native code).
+  qr_flutter: ^4.1.0
 
 dev_dependencies:
   flutter_test:

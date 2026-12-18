@@ -4,6 +4,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart' show KeyPair;
 
+import 'g_account.dart';
 import 'i18n.dart';
 import 'wallet.dart';
 
@@ -20,9 +21,10 @@ String groupKey(String k) {
 /// Makes the Recovery Kit: new backup key → owner writes it on paper →
 /// types the last 6 characters → key is added to the wallet (passkey approves).
 class RecoveryKitPage extends StatefulWidget {
-  const RecoveryKitPage({super.key, required this.wallet, required this.l});
+  const RecoveryKitPage({super.key, required this.wallet, required this.g, required this.l});
 
   final AnkoraWallet wallet;
+  final GAccount g;
   final L10n l;
 
   @override
@@ -74,6 +76,16 @@ class _RecoveryKitPageState extends State<RecoveryKitPage> {
     });
     try {
       await widget.wallet.addBackupKey(kp.accountId);
+      // The same backup key also guards the plain G account (if there is one).
+      String? gNote;
+      if (widget.g.exists) {
+        try {
+          await widget.g.addBackup(kp.accountId);
+        } catch (e) {
+          gNote = l.t('g_backup_failed');
+        }
+      }
+      if (gNote != null && mounted) setState(() => _msg = gNote);
       if (mounted) {
         setState(() {
           _done = true;
@@ -141,9 +153,10 @@ class _RecoveryKitPageState extends State<RecoveryKitPage> {
 
 /// New phone: wallet address + backup secret from the paper Recovery Kit.
 class RestorePage extends StatefulWidget {
-  const RestorePage({super.key, required this.wallet, required this.l});
+  const RestorePage({super.key, required this.wallet, required this.g, required this.l});
 
   final AnkoraWallet wallet;
+  final GAccount g;
   final L10n l;
 
   @override
@@ -180,6 +193,10 @@ class _RestorePageState extends State<RestorePage> {
         backupSecret: _secret.text,
         deviceName: _device.text,
       );
+      // Bring back the plain G account too, if the backup key guards one.
+      try {
+        await widget.g.recover(_secret.text.replaceAll(RegExp(r'\s'), '').toUpperCase());
+      } catch (_) {/* the smart wallet is back; G can be retried later */}
       _secret.clear();
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
