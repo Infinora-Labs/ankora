@@ -93,3 +93,13 @@ Owner: Ranjeet Nishad (Pi @RK33), Infinora Labs · Updated: 18 Dec 2026
 
 ## English (short)
 Own Web3 ecosystem on Stellar, separate from Pi; Ankora is the non-custodial passkey wallet / mother app; Infinora token is a separate Stellar asset. Flutter + official stellar_flutter_sdk. Recovery in layers (synced passkey, second device, paper Recovery Kit + restore — done in v0.2; password-encrypted backup, spending limit, PIN key — v0.3; guardians and a time-locked nominee contract with audit — v0.4). No face database: passkeys use the phone's own biometrics. Repos: ankora (public), labs-apps (private, our apps copied without Pi SDK), ankora-connect and ankora-registry (public, outside developers). Login in Infinora Labs = "Continue with Ankora" + a unique username (identity, not a password); email/phone optional; the secret key is only ever typed in Ankora. Mother app: recharge via a BBPS-authorised B2B API paid by UPI/card, AdMob/AdSense, subscriptions per Play Billing rules. Native features (real PiP calls, background calls, own push, offline TTS, print/PDF, offline mode, QR pay, widgets, verified deep links) are open, but money, keys and private data always need the user's approval.
+
+
+## Standing rule (18 Dec 2026): every Infinora app connects to the Ankora wallet
+
+Every change from now on keeps this in mind, so a new repo can plug in at once:
+- **ankora-connect** — one standard for all apps: `ankora://connect` (deep link, with a web
+  fallback page) for sign-in by signing a challenge (SEP-10 / SEP-53 style), and
+  `ankora://pay` for payment requests. Small client package + copy-paste README template.
+- The wallet code stays modular (wallet / chain / UI apart) so the connect screen is one page.
+- **ankora-registry** lists each app (name, domain, icon) so the wallet can show who is asking.
