@@ -103,3 +103,10 @@ Every change from now on keeps this in mind, so a new repo can plug in at once:
   `ankora://pay` for payment requests. Small client package + copy-paste README template.
 - The wallet code stays modular (wallet / chain / UI apart) so the connect screen is one page.
 - **ankora-registry** lists each app (name, domain, icon) so the wallet can show who is asking.
+
+
+## Standing rule (19 Dec 2026): the in-app browser is open like Chrome
+
+Apps inside Ankora may use PiP, floating windows, downloads (PDF), uploads, camera/mic, fullscreen —
+nothing is blocked (unlike closed app browsers). Ankora only adds safety: real domain, 🔒, warnings,
+verified badge, confirm screens. Details: `docs/ECOSYSTEM.md` → "Ankora DApp browser".

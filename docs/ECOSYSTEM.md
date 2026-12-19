@@ -61,3 +61,24 @@ Owner: Ranjeet Nishad (Pi @RK33), Infinora Labs · Updated: 18 Dec 2026 · Statu
 
 ## English (short)
 Open, permissionless ecosystem on Stellar with the Ankora wallet, separate from Pi. Nobody is blocked; Infinora Labs only reviews **technical security**. Outside developers build from their own GitHub with a public `ankora-connect` SDK (no access to our private repos needed), prove their domain via `/.well-known/ankora.json`, and apply through a public `ankora-registry` (pull request). Automated + human checks; public results: Listed / Needs fix / Not reviewed (still works, wallet warns) / Proven scam (red warning, public evidence, appeal). Our own apps pass the same review. The wallet protects users with clear approval screens, app status badges, per-app limits and one-tap revoke — it informs rather than blocks.
+
+
+## Ankora DApp browser — open by default (standing rule, 19 Dec 2026)
+
+Every app opened inside Ankora's in-app browser gets the same freedom as a normal
+browser like Chrome. Ankora does **not** block features the way some closed app
+browsers do. Required, always on:
+
+- **Picture-in-picture** for video, and a **floating / mini window** so the user can keep using the wallet.
+- **Downloads** (PDF, images, files) saved to the phone, with the system "open / share".
+- **File upload** and the **camera / microphone** (asked with the normal Android permission prompt).
+- **Fullscreen** video, new tabs / pop-ups (shown as tabs), copy / paste, share, back / forward, reload.
+- Location, notifications and other web permissions: the site asks, the user decides (never silently on, never hard-blocked).
+
+What Ankora adds on top is **safety, not restriction**: the address bar with the real domain and 🔒,
+a warning before leaving for an unknown site, the app's verified badge from `ankora-registry`, and a clear
+confirmation screen for every sign-in or payment request (ankora-connect). The user stays in control.
+
+Implementation note: the Flutter app uses a full-featured WebView (download, file chooser, permission and
+fullscreen callbacks) plus Android's picture-in-picture mode; the React web wallet opens apps in an
+embedded frame where the site allows it, otherwise in a new browser tab.
