@@ -414,11 +414,13 @@ Future<bool> ensureInG(BuildContext context, L10n l, GAccount g, TopUp? topUp, S
 }
 
 class SwapPage extends StatefulWidget {
-  const SwapPage({super.key, required this.l, required this.g, this.topUp});
+  const SwapPage({super.key, required this.l, required this.g, this.topUp, this.embedded = false, this.onSwapped});
 
   final L10n l;
   final GAccount g;
   final TopUp? topUp;
+  final bool embedded; // shown as a bottom tab (no own app bar)
+  final VoidCallback? onSwapped;
 
   @override
   State<SwapPage> createState() => _SwapPageState();
@@ -528,6 +530,7 @@ class _SwapPageState extends State<SwapPage> {
           _amount.clear();
           _quote = null;
         });
+        widget.onSwapped?.call();
       }
     } catch (e) {
       if (mounted) await showWalletError(context, l, e);
@@ -538,7 +541,8 @@ class _SwapPageState extends State<SwapPage> {
 
   @override
   Widget build(BuildContext context) {
-    final ops = widget.g.ops;
+    final body = _body(context);
+    if (widget.embedded) return body;
     return PopScope(
       canPop: !_busy,
       child: Scaffold(
@@ -546,7 +550,14 @@ class _SwapPageState extends State<SwapPage> {
           title: Text(l.t('swap')),
           leading: BackButton(onPressed: _busy ? null : () => Navigator.pop(context, _done)),
         ),
-        body: SafeArea(
+        body: body,
+      ),
+    );
+  }
+
+  Widget _body(BuildContext context) {
+    final ops = widget.g.ops;
+    return SafeArea(
           child: ListView(padding: const EdgeInsets.all(20), children: [
             Card(
               color: const Color(0xFF15303A),
@@ -614,8 +625,6 @@ class _SwapPageState extends State<SwapPage> {
               ],
             ],
           ]),
-        ),
-      ),
     );
   }
 }

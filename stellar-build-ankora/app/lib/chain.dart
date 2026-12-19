@@ -80,22 +80,26 @@ class ChainReader {
 // ---------------------------------------------------------------------------
 
 class Prices {
-  Prices(this.xlmInr, this.xlmUsd, this.usdcInr);
+  Prices(this.xlmInr, this.xlmUsd, this.usdcInr, {this.xlmChange = 0, this.usdcChange = 0});
   final double xlmInr;
   final double xlmUsd;
   final double usdcInr;
+  final double xlmChange; // 24 h %, in INR
+  final double usdcChange;
 
   static Future<Prices?> fetch({http.Client? client}) async {
     final c = client ?? http.Client();
     try {
       final r = await c
-          .get(Uri.parse('https://api.coingecko.com/api/v3/simple/price?ids=stellar,usd-coin&vs_currencies=inr,usd'))
+          .get(Uri.parse('https://api.coingecko.com/api/v3/simple/price?ids=stellar,usd-coin&vs_currencies=inr,usd&include_24hr_change=true'))
           .timeout(const Duration(seconds: 8));
       if (r.statusCode != 200) return null;
       final j = jsonDecode(r.body) as Map<String, dynamic>;
       final x = j['stellar'] as Map<String, dynamic>;
       final u = j['usd-coin'] as Map<String, dynamic>;
-      return Prices((x['inr'] as num).toDouble(), (x['usd'] as num).toDouble(), (u['inr'] as num).toDouble());
+      double ch(Map<String, dynamic> m) => ((m['inr_24h_change'] as num?) ?? 0).toDouble();
+      return Prices((x['inr'] as num).toDouble(), (x['usd'] as num).toDouble(), (u['inr'] as num).toDouble(),
+          xlmChange: ch(x), usdcChange: ch(u));
     } catch (_) {
       return null;
     } finally {

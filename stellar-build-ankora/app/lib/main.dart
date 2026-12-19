@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
@@ -11,9 +12,11 @@ import 'config.dart';
 import 'g_account.dart';
 import 'i18n.dart';
 import 'pages.dart';
-import 'pools.dart' show Assets;
+import 'pools.dart';
 import 'pool_page.dart';
 import 'recovery_ui.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
 import 'notifications.dart';
 import 'tokens_store.dart';
 import 'wallet_registry.dart';
@@ -77,6 +80,11 @@ class _WalletHomeState extends State<WalletHome> {
   bool _starting = true;
   bool _adding = false; // showing "new / open wallet" while another is open
   bool _refreshing = false;
+  int _tab = 0; // bottom bar: wallet · market · swap · discover · me
+  bool _hide = false; // 👁 hide amounts
+  String _assetTab = 'coins'; // coins · defi · perms
+  final Map<String, MyPosition> _pos = {}; // pool positions of G
+  static const _store = FlutterSecureStorage();
   String? _busy; // i18n key of the running step
   BigInt? _balance;
   GBalances? _gBal;
@@ -268,7 +276,40 @@ class _WalletHomeState extends State<WalletHome> {
           ];
     _tokenBal.clear();
     _gBal = null;
+    _pos.clear();
+    if (c != null) await _loadCache();
     if (mounted) setState(() {});
+  }
+
+  // --- instant start: last balances are shown at once, fresh ones replace them ---
+  String get _cacheKey => 'ankora_cache_${_w.address}';
+
+  Future<void> _loadCache() async {
+    try {
+      final raw = await _store.read(key: _cacheKey);
+      if (raw == null) return;
+      final j = jsonDecode(raw) as Map<String, dynamic>;
+      _balance = j['c'] == null ? null : BigInt.parse(j['c'] as String);
+      final g = j['g'] as Map<String, dynamic>?;
+      if (g != null && _g.exists) {
+        _gBal = GBalances(g['x'] as String, g['u'] as String?, g['t'] as String?, g['s'] as String?, (g['r'] as String?) ?? '0');
+      }
+      final tb = (j['tb'] as Map<String, dynamic>?) ?? {};
+      tb.forEach((k, v) => _tokenBal[k] = BigInt.parse(v as String));
+      if (mounted) setState(() {});
+    } catch (_) {/* no cache */}
+  }
+
+  Future<void> _saveCache() async {
+    final g = _gBal;
+    await _store.write(
+      key: _cacheKey,
+      value: jsonEncode({
+        'c': _balance?.toString(),
+        if (g != null) 'g': {'x': g.xlm, 'u': g.usdc, 't': g.tinp, 's': g.spendableXlm, 'r': g.reserve},
+        'tb': {for (final e in _tokenBal.entries) e.key: e.value.toString()},
+      }),
+    );
   }
 
   /// ↻ button: spins, reloads everything, then says so.
@@ -305,8 +346,23 @@ class _WalletHomeState extends State<WalletHome> {
       _w.keyCount().then((k) {
         if (mounted) setState(() => _keys = k);
       }).catchError((Object _) {/* shown as "…" */}),
+      if (_g.exists) _loadPositions(),
     ]);
     await _notify();
+    unawaited(_saveCache());
+  }
+
+  Future<void> _loadPositions() async {
+    final id = _g.id;
+    if (id == null) return;
+    final ops = PoolOps();
+    for (final entry in {'TINP': Assets.tinp, 'USDC': Assets.usdc}.entries) {
+      try {
+        final pool = await ops.load(entry.value);
+        final me = await ops.position(id, pool);
+        if (mounted) setState(() => _pos[entry.key] = me);
+      } catch (_) {}
+    }
   }
 
   /// Turns balance changes into 🔔 entries (and a daily backup reminder).
@@ -346,29 +402,38 @@ class _WalletHomeState extends State<WalletHome> {
     if (changed == true && mounted) await _refresh();
   }
 
+  bool get _inWallet => _w.isConnected && !_adding;
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      drawer: _inWallet ? _drawer() : null,
       appBar: AppBar(
-        toolbarHeight: 64,
-        leadingWidth: 76,
-        leading: Padding(
-          padding: const EdgeInsets.only(left: 12),
-          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Image.asset('assets/logo.png', width: 34, height: 34),
-            Text(l.t('app'), style: const TextStyle(fontSize: 10, letterSpacing: 0.4)),
-          ]),
-        ),
-        titleSpacing: 0,
+        toolbarHeight: 60,
+        leadingWidth: _inWallet ? 96 : 64,
+        leading: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (_inWallet)
+            Builder(
+              builder: (ctx) => IconButton(
+                tooltip: l.t('menu'),
+                icon: const Icon(Icons.menu),
+                onPressed: () => Scaffold.of(ctx).openDrawer(),
+              ),
+            ),
+          Padding(
+            padding: EdgeInsets.only(left: _inWallet ? 0 : 14),
+            child: Image.asset('assets/logo.png', width: 32, height: 32),
+          ),
+        ]),
+        titleSpacing: 4,
         title: _reg.wallets.isEmpty
-            ? null
-            : TextButton.icon(
+            ? Text(l.t('app'))
+            : TextButton(
                 onPressed: _busy == null ? _walletSheet : null,
-                icon: const Icon(Icons.account_balance_wallet_outlined, size: 20),
-                label: Row(mainAxisSize: MainAxisSize.min, children: [
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
                   Flexible(
                     child: Text(_w.isConnected ? _wname(_reg.current?.name ?? l.t('wallet')) : l.t('my_wallets'),
-                        overflow: TextOverflow.ellipsis),
+                        overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16)),
                   ),
                   const Icon(Icons.arrow_drop_down),
                 ]),
@@ -383,46 +448,586 @@ class _WalletHomeState extends State<WalletHome> {
               child: const Icon(Icons.notifications_none),
             ),
           ),
-          TextButton(onPressed: widget.onLang, child: Text(l.t('lang'))),
+          if (_inWallet)
+            IconButton(tooltip: l.t('scan'), icon: const Icon(Icons.qr_code_scanner), onPressed: _scanToSend)
+          else
+            TextButton(onPressed: widget.onLang, child: Text(l.t('lang'))),
         ],
       ),
+      bottomNavigationBar: _inWallet
+          ? NavigationBar(
+              selectedIndex: _tab,
+              onDestinationSelected: (i) => setState(() => _tab = i),
+              destinations: [
+                NavigationDestination(icon: const Icon(Icons.account_balance_wallet_outlined), selectedIcon: const Icon(Icons.account_balance_wallet), label: l.t('nav_wallet')),
+                NavigationDestination(icon: const Icon(Icons.show_chart), label: l.t('nav_market')),
+                NavigationDestination(icon: const Icon(Icons.swap_horiz), label: l.t('swap')),
+                NavigationDestination(icon: const Icon(Icons.explore_outlined), selectedIcon: const Icon(Icons.explore), label: l.t('nav_discover')),
+                NavigationDestination(icon: const Icon(Icons.person_outline), selectedIcon: const Icon(Icons.person), label: l.t('nav_me')),
+              ],
+            )
+          : null,
       body: SafeArea(
         child: _starting
             ? const Center(child: CircularProgressIndicator())
-            : RefreshIndicator(
-                onRefresh: _w.isConnected ? _refresh : () async {},
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    if (AnkoraConfig.isTestnet)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF2B2111), // dark amber: visible, not glaring
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: const Color(0xFF6B5320)),
-                        ),
-                        child: Text(l.t('testnet'), style: const TextStyle(color: Color(0xFFE3C17A))),
-                      ),
-                    if (_busy != null)
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Row(children: [
-                            const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
-                            const SizedBox(width: 12),
-                            Expanded(child: Text(l.t(_busy!))),
-                          ]),
-                        ),
-                      ),
-                    const SizedBox(height: 8),
-                    if (!_w.isConnected || _adding) ..._welcome() else ..._wallet(),
-                  ],
-                ),
-              ),
+            : !_inWallet
+                ? ListView(padding: const EdgeInsets.all(16), children: [_busyCard(), ..._welcome()])
+                : IndexedStack(index: _tab, children: [
+                    _walletTab(),
+                    _marketTab(),
+                    SwapPage(l: l, g: _g, topUp: _topUp, embedded: true, onSwapped: _refresh),
+                    _discoverTab(),
+                    _meTab(),
+                  ]),
       ),
     );
   }
+
+  Widget _busyCard() => _busy == null
+      ? const SizedBox.shrink()
+      : Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(children: [
+              const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+              const SizedBox(width: 12),
+              Expanded(child: Text(l.t(_busy!))),
+            ]),
+          ),
+        );
+
+  Widget _testnetBar() => !AnkoraConfig.isTestnet
+      ? const SizedBox.shrink()
+      : Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: const Color(0xFF2B2111),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFF6B5320)),
+          ),
+          child: Text(l.t('testnet'), style: const TextStyle(color: Color(0xFFE3C17A), fontSize: 12)),
+        );
+
+  // ----------------------------------------------------------------- money
+  String get _usdcC => ChainReader.usdcContract();
+  String get _tinpC => ChainReader.tinpContract();
+
+  double _d(String? v) => double.tryParse(v ?? '') ?? 0;
+  double _units(BigInt? v, [int dec = 7]) => v == null ? 0 : v / BigInt.from(10).pow(dec);
+
+  /// Totals over the smart wallet (C) and the G account.
+  double get _xlmTotal => _units(_balance) + _d(_gBal?.xlm);
+  double get _usdcTotal => _units(_tokenBal[_usdcC]) + _d(_gBal?.usdc);
+  double get _tinpTotal => _units(_tokenBal[_tinpC]) + _d(_gBal?.tinp);
+
+  double get _totalInr {
+    final p = _prices;
+    if (p == null) return 0;
+    return _xlmTotal * p.xlmInr + _usdcTotal * p.usdcInr;
+  }
+
+  String _money(double v) => _hide ? '••••' : '₹${v.toStringAsFixed(2)}';
+  String _amt(double v) => _hide ? '••••' : (v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(v < 1 ? 7 : 4));
+
+  // ----------------------------------------------------------------- wallet tab
+  Widget _walletTab() {
+    final free = _busy == null;
+    return RefreshIndicator(
+      onRefresh: _refresh,
+      child: ListView(padding: const EdgeInsets.all(14), children: [
+        _testnetBar(),
+        _busyCard(),
+        _walletCard(),
+        const SizedBox(height: 10),
+        Row(children: [
+          _bigAction(Icons.north_east, l.t('send_short'), free ? () => _openSend() : null, color: sentRed),
+          _bigAction(Icons.south_west, l.t('receive'), free ? () => _openPage(ReceivePage(l: l, cAddress: _w.address ?? '', gAddress: _g.id)) : null, color: okGreen),
+          _bigAction(Icons.swap_horiz, l.t('swap'), free ? () => setState(() => _tab = 2) : null),
+          _bigAction(Icons.apps, l.t('more'), free ? _moreSheet : null),
+        ]),
+        const SizedBox(height: 14),
+        Row(children: [
+          for (final t in const ['coins', 'defi', 'perms'])
+            Padding(
+              padding: const EdgeInsets.only(right: 18),
+              child: InkWell(
+                onTap: () => setState(() => _assetTab = t),
+                child: Column(children: [
+                  Text(l.t('tab_$t'),
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: _assetTab == t ? FontWeight.w700 : FontWeight.w400,
+                        color: _assetTab == t ? null : Colors.white54,
+                      )),
+                  const SizedBox(height: 4),
+                  Container(width: 26, height: 3, color: _assetTab == t ? Colors.white : Colors.transparent),
+                ]),
+              ),
+            ),
+          const Spacer(),
+          IconButton(
+            tooltip: l.t('add_token'),
+            icon: const Icon(Icons.add_circle_outline),
+            onPressed: free ? _addToken : null,
+          ),
+        ]),
+        const SizedBox(height: 6),
+        if (_assetTab == 'coins') ..._coinRows(),
+        if (_assetTab == 'defi') ..._defiRows(),
+        if (_assetTab == 'perms') ..._permRows(),
+      ]),
+    );
+  }
+
+  Widget _walletCard() {
+    final p = _prices;
+    final ch = p?.xlmChange ?? 0;
+    final addr = _w.address ?? '';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 14, 10, 16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        gradient: const LinearGradient(colors: [Color(0xFF0F4C5C), Color(0xFF1586C9)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(
+            child: Text('${_wname(_reg.current?.name ?? l.t('wallet'))} · ${addr.length > 12 ? '${addr.substring(0, 4)}…${addr.substring(addr.length - 4)}' : addr}',
+                style: const TextStyle(fontSize: 14, color: Colors.white70), overflow: TextOverflow.ellipsis),
+          ),
+          CopyButton(text: addr, l: l),
+          IconButton(
+            tooltip: l.t('refresh'),
+            onPressed: _busy == null && !_refreshing ? _refreshTap : null,
+            icon: _refreshing
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                : const Icon(Icons.refresh, color: Colors.white),
+          ),
+        ]),
+        Row(children: [
+          Text(p == null ? '₹ …' : _money(_totalInr), style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w700, color: Colors.white)),
+          IconButton(
+            tooltip: l.t('hide'),
+            icon: Icon(_hide ? Icons.visibility_off : Icons.visibility, color: Colors.white),
+            onPressed: () => setState(() => _hide = !_hide),
+          ),
+        ]),
+        if (p != null)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(8)),
+            child: Text('XLM 24h ${ch >= 0 ? '+' : ''}${ch.toStringAsFixed(2)}%',
+                style: TextStyle(fontSize: 12, color: ch >= 0 ? const Color(0xFF9CF0C0) : const Color(0xFFFFB0B0))),
+          ),
+      ]),
+    );
+  }
+
+  Widget _coinRow({required String code, required double amount, double? priceInr, double? change, required VoidCallback onTap, Color? badge}) {
+    final value = priceInr == null ? null : amount * priceInr;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(children: [
+          CircleAvatar(
+            radius: 22,
+            backgroundColor: badge ?? const Color(0xFF1E3A4A),
+            child: Text(code.length > 4 ? code.substring(0, 4) : code, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(code, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+              Text(
+                priceInr == null ? l.t('no_price') : '₹${priceInr.toStringAsFixed(2)}${change == null ? '' : '  ${change >= 0 ? '+' : ''}${change.toStringAsFixed(2)}%'}',
+                style: TextStyle(fontSize: 13, color: change == null ? Colors.white54 : (change >= 0 ? okGreen : sentRed)),
+              ),
+            ]),
+          ),
+          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Text(_amt(amount), style: const TextStyle(fontSize: 17)),
+            Text(value == null ? '' : _money(value), style: const TextStyle(fontSize: 13, color: Colors.white54)),
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  bool _showSmall = false;
+
+  List<Widget> _coinRows() {
+    final p = _prices;
+    final rows = <({String code, double amount, double? price, double? change, Color? badge})>[
+      (code: 'XLM', amount: _xlmTotal, price: p?.xlmInr, change: p?.xlmChange, badge: const Color(0xFF2B2B2B)),
+      (code: 'USDC', amount: _usdcTotal, price: p?.usdcInr, change: p?.usdcChange, badge: const Color(0xFF2775CA)),
+      (code: 'TINP', amount: _tinpTotal, price: null, change: null, badge: const Color(0xFF8A6A1F)),
+      for (final t in _tokens.where((t) => t.contract != _usdcC && t.contract != _tinpC))
+        (code: t.symbol, amount: _units(_tokenBal[t.contract], t.decimals), price: null, change: null, badge: null),
+    ];
+    final big = rows.where((r) => r.code == 'XLM' || r.amount > 0).toList();
+    final small = rows.where((r) => r.code != 'XLM' && r.amount <= 0).toList();
+    Widget row(dynamic r) => _coinRow(
+          code: r.code as String,
+          amount: r.amount as double,
+          priceInr: r.price as double?,
+          change: r.change as double?,
+          badge: r.badge as Color?,
+          onTap: () => _openAsset(r.code as String),
+        );
+    return [
+      for (final r in big) row(r),
+      if (small.isNotEmpty)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text('${l.t('zero_assets')} (${small.length})', style: const TextStyle(color: Colors.white54)),
+          trailing: Icon(_showSmall ? Icons.expand_less : Icons.expand_more),
+          onTap: () => setState(() => _showSmall = !_showSmall),
+        ),
+      if (_showSmall) for (final r in small) row(r),
+      const Divider(height: 24),
+      ..._gCard(),
+    ];
+  }
+
+  List<Widget> _defiRows() {
+    final t = Theme.of(context).textTheme;
+    final rows = <Widget>[];
+    _pos.forEach((code, me) {
+      if (me.shares <= 0) return;
+      rows.add(ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.water_drop_outlined),
+        title: Text('XLM / $code ${l.t('pool')}'),
+        subtitle: Text(_hide ? '••••' : '${me.valueA.toStringAsFixed(4)} XLM + ${me.valueB.toStringAsFixed(4)} $code'),
+        onTap: () => _openPage(PoolPage(l: l, g: _g, topUp: _topUp)),
+      ));
+    });
+    return [
+      if (rows.isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text(l.t('defi_empty'), style: t.bodyMedium)),
+      ...rows,
+      const SizedBox(height: 8),
+      OutlinedButton.icon(
+        icon: const Icon(Icons.water_drop_outlined),
+        label: Text(l.t('pool')),
+        onPressed: _busy == null ? () => _openPage(PoolPage(l: l, g: _g, topUp: _topUp)) : null,
+      ),
+    ];
+  }
+
+  List<Widget> _permRows() => [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Text(l.t('perms_empty'), style: Theme.of(context).textTheme.bodyMedium),
+        ),
+        const Divider(height: 24),
+        ..._security(),
+      ];
+
+  // ----------------------------------------------------------------- actions
+  void _openSend({String? to, String? asset, String from = 'c'}) => _openPage(SendPage(
+        l: l,
+        wallet: _w,
+        g: _g,
+        cBalance: _balance,
+        gBal: _gBal,
+        tokens: _tokens,
+        tokenBalances: Map.of(_tokenBal),
+        initialFrom: from,
+        initialTo: to,
+        initialAsset: asset,
+      ));
+
+  Future<void> _scanToSend() async {
+    final code = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => ScanPage(l: l)));
+    if (code == null || !mounted) return;
+    final a = extractAddress(code);
+    if (a == null) {
+      say(context, l.t('err_address'));
+      return;
+    }
+    _openSend(to: a);
+  }
+
+  Future<void> _moreSheet() async {
+    final free = _busy == null;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) {
+        Widget tile(IconData i, String label, VoidCallback? onTap) => ListTile(
+              leading: Icon(i),
+              title: Text(label),
+              onTap: onTap == null
+                  ? null
+                  : () {
+                      Navigator.pop(ctx);
+                      onTap();
+                    },
+            );
+        return SafeArea(
+          child: ListView(shrinkWrap: true, children: [
+            tile(Icons.receipt_long, l.t('history'), free ? () => _openPage(HistoryPage(l: l, wallet: _w, g: _g)) : null),
+            tile(Icons.water_drop_outlined, l.t('pool'), free ? () => _openPage(PoolPage(l: l, g: _g, topUp: _topUp)) : null),
+            if (_g.exists) tile(Icons.south, l.t('to_g'), free ? () => _openSend(to: _g.id) : null),
+            if (_g.exists) tile(Icons.north, l.t('g_move'), free ? _moveToC : null),
+            tile(Icons.add_circle_outline, l.t('add_token'), free ? _addToken : null),
+            tile(Icons.shield_outlined, l.t('kit_title'), free ? () => _openPage(RecoveryKitPage(wallet: _w, g: _g, l: l)) : null),
+          ]),
+        );
+      },
+    );
+  }
+
+  void _openAsset(String code) {
+    final p = _prices;
+    final isX = code == 'XLM';
+    final cAmt = isX
+        ? _units(_balance)
+        : _units(_tokenBal[code == 'USDC' ? _usdcC : (code == 'TINP' ? _tinpC : _tokens.firstWhere((t) => t.symbol == code).contract)]);
+    final gAmt = switch (code) { 'XLM' => _d(_gBal?.xlm), 'USDC' => _d(_gBal?.usdc), 'TINP' => _d(_gBal?.tinp), _ => 0.0 };
+    final price = switch (code) { 'XLM' => p?.xlmInr, 'USDC' => p?.usdcInr, _ => null };
+    final change = switch (code) { 'XLM' => p?.xlmChange, 'USDC' => p?.usdcChange, _ => null };
+    final t = Theme.of(context).textTheme;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(code, style: t.headlineSmall),
+            if (price != null)
+              Text('₹${price.toStringAsFixed(2)}  ${change == null ? '' : '${change >= 0 ? '+' : ''}${change.toStringAsFixed(2)}% (24h)'}',
+                  style: TextStyle(color: (change ?? 0) >= 0 ? okGreen : sentRed)),
+            const SizedBox(height: 12),
+            Text('${l.t('total')}: ${_amt(cAmt + gAmt)} $code${price == null ? '' : '  ·  ${_money((cAmt + gAmt) * price)}'}', style: t.titleMedium),
+            Text('${l.t('c_short')}: ${_amt(cAmt)}'),
+            if (_g.exists) Text('${l.t('g_short')}: ${_amt(gAmt)}${isX && _gBal != null ? '  (${l.t('spendable')} ${_gBal!.spendableXlm})' : ''}'),
+            const SizedBox(height: 16),
+            Row(children: [
+              Expanded(
+                child: FilledButton.icon(
+                  icon: const Icon(Icons.north_east),
+                  label: Text(l.t('send_short')),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _openSend(asset: code);
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.south_west),
+                  label: Text(l.t('receive')),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _openPage(ReceivePage(l: l, cAddress: _w.address ?? '', gAddress: _g.id));
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.swap_horiz),
+                  label: Text(l.t('swap')),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    setState(() => _tab = 2);
+                  },
+                ),
+              ),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  // ----------------------------------------------------------------- market tab
+  Widget _marketTab() {
+    final p = _prices;
+    return RefreshIndicator(
+      onRefresh: _refresh,
+      child: ListView(padding: const EdgeInsets.all(14), children: [
+        Text(l.t('nav_market'), style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 8),
+        if (p == null) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
+        if (p != null) ...[
+          _coinRow(code: 'XLM', amount: 0, priceInr: p.xlmInr, change: p.xlmChange, badge: const Color(0xFF2B2B2B), onTap: () => _openAsset('XLM')),
+          _coinRow(code: 'USDC', amount: 0, priceInr: p.usdcInr, change: p.usdcChange, badge: const Color(0xFF2775CA), onTap: () => _openAsset('USDC')),
+          Text('XLM \$${p.xlmUsd.toStringAsFixed(4)}', style: const TextStyle(color: Colors.white54)),
+        ],
+        if (AnkoraConfig.isTestnet) ...[
+          const Divider(height: 28),
+          Text(l.t('price_note'), style: Theme.of(context).textTheme.bodySmall),
+        ],
+      ]),
+    );
+  }
+
+  // ----------------------------------------------------------------- discover tab
+  static const _apps = <({String name, String hi, String url, IconData icon})>[
+    (name: 'Infinora', hi: 'सोशल + points', url: 'https://infinora-six.vercel.app', icon: Icons.public),
+    (name: 'Gita', hi: 'गीता — the scientific book', url: 'https://geetatest.infinoraworld.com', icon: Icons.menu_book),
+    (name: 'Gilli Danda', hi: 'देसी खेल', url: 'https://game-test.infinoraworld.com', icon: Icons.sports_cricket),
+    (name: 'Proof of Mind', hi: 'दिमाग़ी पहेलियाँ', url: 'https://pom.infinoraworld.com', icon: Icons.psychology),
+  ];
+
+  Widget _discoverTab() {
+    return ListView(padding: const EdgeInsets.all(14), children: [
+      Text(l.t('nav_discover'), style: Theme.of(context).textTheme.titleLarge),
+      Text(l.t('discover_note'), style: Theme.of(context).textTheme.bodySmall),
+      const SizedBox(height: 8),
+      for (final a in _apps)
+        Card(
+          child: ListTile(
+            leading: Icon(a.icon, size: 30),
+            title: Text(a.name),
+            subtitle: Text(a.hi),
+            trailing: const Icon(Icons.open_in_new),
+            onTap: () async {
+              final go = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Text(a.name),
+                  content: Text('${l.t('leaving')}\n${a.url}'),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l.t('cancel'))),
+                    FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l.t('open_link'))),
+                  ],
+                ),
+              );
+              if (go == true && mounted) await openUrl(context, a.url);
+            },
+          ),
+        ),
+    ]);
+  }
+
+  // ----------------------------------------------------------------- me tab
+  Widget _meTab() {
+    final t = Theme.of(context).textTheme;
+    return ListView(padding: const EdgeInsets.all(14), children: [
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.account_balance_wallet_outlined),
+        title: Text(l.t('my_wallets')),
+        subtitle: Text('${_reg.wallets.length} · ${_wname(_reg.current?.name ?? '')}'),
+        onTap: _walletSheet,
+      ),
+      if (_reg.current != null)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.edit_outlined),
+          title: Text(l.t('rename')),
+          onTap: () => _rename(_reg.current!),
+        ),
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.translate),
+        title: Text(l.t('language')),
+        trailing: TextButton(onPressed: widget.onLang, child: Text(l.t('lang'))),
+      ),
+      const Divider(height: 24),
+      ..._security(),
+      const Divider(height: 24),
+      Text(l.t('about'), style: t.titleSmall),
+      Text('Ankora v0.7 · ${AnkoraConfig.isTestnet ? 'Stellar TESTNET' : 'Stellar'}', style: t.bodySmall),
+      Text(l.t('price_source'), style: t.bodySmall),
+      const SizedBox(height: 12),
+      OutlinedButton.icon(
+        icon: const Icon(Icons.lock_outline),
+        label: Text(l.t('lock')),
+        onPressed: _busy == null ? _lock : null,
+      ),
+      Text(l.t('lock_hint'), style: t.bodySmall),
+    ]);
+  }
+
+  Future<void> _lock() async {
+    await _w.lock();
+    await _g.useWallet(null);
+    if (mounted) {
+      setState(() {
+        _balance = null;
+        _gBal = null;
+        _tokens = [];
+        _tokenBal.clear();
+        _pos.clear();
+        _tab = 0;
+      });
+    }
+  }
+
+  Drawer _drawer() => Drawer(
+        child: SafeArea(
+          child: ListView(children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(children: [
+                Image.asset('assets/logo.png', width: 44, height: 44),
+                const SizedBox(width: 10),
+                Text(l.t('app'), style: Theme.of(context).textTheme.titleLarge),
+              ]),
+            ),
+            ListTile(
+              leading: const Icon(Icons.account_balance_wallet_outlined),
+              title: Text(l.t('my_wallets')),
+              onTap: () {
+                Navigator.pop(context);
+                _walletSheet();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.shield_outlined),
+              title: Text(l.t('kit_title')),
+              onTap: () {
+                Navigator.pop(context);
+                _openPage(RecoveryKitPage(wallet: _w, g: _g, l: l));
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.fingerprint),
+              title: Text(l.t('add_passkey')),
+              onTap: () {
+                Navigator.pop(context);
+                _run('adding_passkey', () async {
+                  await _w.addPasskey(l.t('backup_device'));
+                  if (mounted) say(context, l.t('passkey_added'));
+                  await _refresh();
+                });
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.receipt_long),
+              title: Text(l.t('history')),
+              onTap: () {
+                Navigator.pop(context);
+                _openPage(HistoryPage(l: l, wallet: _w, g: _g));
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.translate),
+              title: Text(l.t('language')),
+              trailing: Text(l.t('lang')),
+              onTap: () {
+                Navigator.pop(context);
+                widget.onLang();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.lock_outline),
+              title: Text(l.t('lock')),
+              onTap: () {
+                Navigator.pop(context);
+                _lock();
+              },
+            ),
+          ]),
+        ),
+      );
 
   List<Widget> _welcome() => [
         if (_adding)
@@ -498,119 +1103,18 @@ class _WalletHomeState extends State<WalletHome> {
   Widget _bigAction(IconData icon, String label, VoidCallback? onTap, {Color? color}) => Expanded(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: FilledButton.tonal(
-            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+          child: FilledButton(
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              backgroundColor: const Color(0xFF1B2329),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
             onPressed: onTap,
             child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(icon, color: color), const SizedBox(height: 4), Text(label)]),
           ),
         ),
       );
-
-  List<Widget> _wallet() {
-    final addr = _w.address ?? '';
-    final t = Theme.of(context).textTheme;
-    final free = _busy == null;
-    return [
-      // Smart wallet (C)
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Expanded(child: Text(l.t('c_title'), style: t.labelLarge)),
-              IconButton(
-                tooltip: l.t('refresh'),
-                onPressed: free && !_refreshing ? _refreshTap : null,
-                icon: _refreshing
-                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.refresh),
-              ),
-            ]),
-            Text('${_balance == null ? '…' : formatStroops(_balance!)} XLM', style: t.headlineMedium),
-            AddressLine(address: addr, l: l),
-            for (final tk in _tokens)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Text('${_tokenBal[tk.contract] == null ? '…' : formatStroops(_tokenBal[tk.contract]!, decimals: tk.decimals)} ${tk.symbol}',
-                    style: t.titleMedium),
-              ),
-            Wrap(spacing: 4, children: [
-              TextButton.icon(
-                icon: const Icon(Icons.add, size: 18),
-                label: Text(l.t('add_token')),
-                onPressed: free ? _addToken : null,
-              ),
-              if (_g.exists)
-                TextButton.icon(
-                  icon: const Icon(Icons.south, size: 18),
-                  label: Text(l.t('to_g')),
-                  onPressed: free
-                      ? () => _openPage(SendPage(
-                            l: l,
-                            wallet: _w,
-                            g: _g,
-                            cBalance: _balance,
-                            gBal: _gBal,
-                            tokens: _tokens,
-                            tokenBalances: Map.of(_tokenBal),
-                            initialFrom: 'c',
-                            initialTo: _g.id,
-                          ))
-                      : null,
-                ),
-            ]),
-            if (_prices != null)
-              Text(
-                'XLM ₹${_prices!.xlmInr.toStringAsFixed(2)} (\$${_prices!.xlmUsd.toStringAsFixed(3)}) · USDC ₹${_prices!.usdcInr.toStringAsFixed(2)}\n${l.t('price_note')}',
-                style: t.bodySmall,
-              ),
-          ]),
-        ),
-      ),
-      const SizedBox(height: 8),
-      Row(children: [
-        _bigAction(Icons.north_east, l.t('send_short'), free
-            ? () => _openPage(SendPage(
-                  l: l,
-                  wallet: _w,
-                  g: _g,
-                  cBalance: _balance,
-                  gBal: _gBal,
-                  tokens: _tokens,
-                  tokenBalances: Map.of(_tokenBal),
-                ))
-            : null, color: sentRed),
-        _bigAction(Icons.qr_code, l.t('receive'), free
-            ? () => _openPage(ReceivePage(l: l, cAddress: addr, gAddress: _g.id))
-            : null, color: okGreen),
-        _bigAction(Icons.swap_horiz, l.t('swap'), free ? () => _openPage(SwapPage(l: l, g: _g, topUp: _topUp)) : null),
-        _bigAction(Icons.receipt_long, l.t('history_short'), free ? () => _openPage(HistoryPage(l: l, wallet: _w, g: _g)) : null),
-      ]),
-      const SizedBox(height: 12),
-      ..._gCard(),
-      const SizedBox(height: 12),
-      ..._security(),
-      const Divider(height: 32),
-      OutlinedButton(
-        onPressed: free
-            ? () async {
-                await _w.lock();
-                await _g.useWallet(null);
-                if (mounted) {
-                  setState(() {
-                    _balance = null;
-                    _gBal = null;
-                    _tokens = [];
-                    _tokenBal.clear();
-                  });
-                }
-              }
-            : null,
-        child: Text(l.t('lock')),
-      ),
-      Text(l.t('lock_hint'), style: t.bodySmall),
-    ];
-  }
 
   // Plain G account
   List<Widget> _gCard() {
