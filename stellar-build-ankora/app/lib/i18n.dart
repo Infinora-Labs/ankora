@@ -100,7 +100,7 @@ class L10n {
     'g_hint': {'hi': 'Exchange और आगे के bridge के लिए G पता। पैसा यहाँ आए, फिर एक बटन से स्मार्ट वॉलेट में डालें।', 'en': 'A G address for exchanges and future bridges. Money comes in here; move it to the smart wallet with one tap.'},
     'g_create': {'hi': 'G पता बनाएँ', 'en': 'Create G address'},
     'g_creating': {'hi': 'G पता बन रहा है… (10–20 सेकंड)', 'en': 'Creating the G address… (10–20 s)'},
-    'g_warn': {'hi': 'बड़ी रकम स्मार्ट वॉलेट (C) में रखें। G में 3 XLM खाता चालू रखने के लिए रुका रहता है।', 'en': 'Keep big amounts in the smart wallet (C). 3 XLM stays in G to keep it open.'},
+    'g_warn': {'hi': 'बड़ी रकम स्मार्ट वॉलेट (C) में रखें। G में थोड़ा XLM Stellar रिज़र्व में बंद रहता है (खाता चालू रखने के लिए)।', 'en': 'Keep big amounts in the smart wallet (C). A little XLM stays locked in G by the Stellar reserve.'},
     'g_move': {'hi': 'स्मार्ट वॉलेट (C) में डालें', 'en': 'Move to smart wallet (C)'},
     'g_moving': {'hi': 'स्मार्ट वॉलेट में डाल रहे हैं…', 'en': 'Moving to the smart wallet…'},
     'g_moved': {'hi': 'स्मार्ट वॉलेट में आ गया ✅', 'en': 'Moved to the smart wallet ✅'},
@@ -210,6 +210,9 @@ class L10n {
     'h_fee': {'hi': 'Ankora शुल्क (स्वैप)', 'en': 'Ankora fee (swap)'},
     'h_fee_in': {'hi': 'Treasury: शुल्क आया (स्वैप)', 'en': 'Treasury: fee received (swap)'},
     'err_no_trust': {'hi': 'पाने वाला G पता यह टोकन अभी नहीं ले सकता (trustline नहीं है)', 'en': 'The receiving G address cannot hold this token yet (no trustline)'},
+    'spendable': {'hi': 'इस्तेमाल लायक़', 'en': 'Spendable'},
+    'reserve_locked': {'hi': 'Stellar रिज़र्व में बंद', 'en': 'locked by Stellar reserve'},
+    'err_balance_low': {'hi': 'बैलेंस कम है — कुछ XLM Stellar रिज़र्व में बंद रहता है (हर टोकन/pool पर 0.5–1 XLM)। थोड़ी कम रकम भेजें।', 'en': 'Balance too low — some XLM is locked by the Stellar reserve (0.5–1 XLM per token/pool). Send a bit less.'},
     'err_self': {'hi': 'अपने ही पते पर नहीं भेज सकते', 'en': 'You cannot send to your own address'},
     'err_cancelled': {'hi': 'आपने रद्द किया', 'en': 'You cancelled'},
     'err_passkey': {

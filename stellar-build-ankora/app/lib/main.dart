@@ -651,6 +651,8 @@ class _WalletHomeState extends State<WalletHome> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(l.t('g_title'), style: t.labelLarge),
             Text('${b?.xlm ?? '…'} XLM', style: t.titleLarge),
+            if (b != null)
+              Text('${l.t('spendable')}: ${b.spendableXlm} XLM · ${l.t('reserve_locked')}: ${b.reserve} XLM', style: t.bodySmall),
             if (b?.usdc != null) Text('${b!.usdc} USDC', style: t.titleMedium),
             if (b?.tinp != null) Text('${b!.tinp} TINP', style: t.titleMedium),
             AddressLine(address: gid, l: l),
@@ -674,13 +676,15 @@ class _WalletHomeState extends State<WalletHome> {
   }
 
   Future<void> _moveToC() async {
-    final b = _gBal;
+    // fresh numbers: the reserve changes with trustlines / pool shares
+    final b = await _g.balances().catchError((Object _) => _gBal ?? GBalances('0', null));
+    if (mounted) setState(() => _gBal = b);
     final c = _w.address;
-    if (b == null || c == null) return;
-    final have = toStroops(b.xlm);
-    final keep = toStroops(AnkoraConfig.gKeepXlm);
-    if (have <= keep) {
-      say(context, l.t('g_none_to_move'));
+    if (c == null) return;
+    final have = toStroops(b.spendableXlm);
+    final keep = BigInt.zero;
+    if (have <= BigInt.from(1000000)) {
+      if (mounted) say(context, l.t('g_none_to_move'));
       return;
     }
     final amount = formatStroops(have - keep);

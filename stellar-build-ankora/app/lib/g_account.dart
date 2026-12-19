@@ -26,8 +26,13 @@ import 'wallet.dart' show SendResult, WalletError;
 
 /// Balances of the G account (decimal text, as Horizon gives them).
 class GBalances {
-  GBalances(this.xlm, this.usdc, [this.tinp]);
+  GBalances(this.xlm, this.usdc, [this.tinp, String? spendable, this.reserve = '0']) : spendableXlm = spendable ?? xlm;
   final String xlm;
+
+  /// XLM that can really be sent: balance − Stellar's locked reserve
+  /// (1 XLM + 0.5 per trustline / signer / pool share …) − open offers − 0.05 fee buffer.
+  final String spendableXlm;
+  final String reserve; // XLM locked by the network
   final String? usdc; // null = no USDC trustline yet
   final String? tinp; // testnet test points
 }
@@ -76,12 +81,22 @@ class GOps {
     String xlm = '0';
     String? usdc;
     String? tinp;
+    BigInt selling = BigInt.zero;
     for (final b in a.balances) {
-      if (b.assetType == 'native') xlm = b.balance;
+      if (b.assetType == 'native') {
+        xlm = b.balance;
+        selling = toStroops(b.sellingLiabilities ?? '0');
+      }
       if (b.assetCode == AnkoraConfig.usdcCode && b.assetIssuer == AnkoraConfig.usdcIssuer) usdc = b.balance;
       if (b.assetCode == AnkoraConfig.tinpCode && b.assetIssuer == AnkoraConfig.tinpIssuer) tinp = b.balance;
     }
-    return GBalances(xlm, usdc, tinp);
+    // Stellar minimum balance: (2 + subentries + sponsoring − sponsored) × 0.5 XLM
+    final half = BigInt.from(5000000);
+    final reserve = half * BigInt.from(2 + a.subentryCount + a.numSponsoring - a.numSponsored);
+    final buffer = BigInt.from(500000); // 0.05 XLM for fees
+    final free = toStroops(xlm) - reserve - selling - buffer;
+    String f(BigInt v) => (v / BigInt.from(10000000)).toStringAsFixed(7);
+    return GBalances(xlm, usdc, tinp, f(free > BigInt.zero ? free : BigInt.zero), f(reserve));
   }
 
   /// Testnet only: open a new G account with Friendbot test XLM.
@@ -187,7 +202,8 @@ class GOps {
     final tx = TransactionBuilder(acc).addOperation(InvokeHostFuncOpBuilder(fn).build()).build();
     final sim = await rpc.simulateTransaction(SimulateTransactionRequest(tx));
     if (sim.error != null || sim.resultError != null) {
-      throw WalletError('err_send', sim.resultError ?? sim.error?.message);
+      final why = sim.resultError ?? sim.error?.message ?? '';
+      throw WalletError(why.contains('Error(Contract, #10)') ? 'err_balance_low' : 'err_send', why);
     }
     tx.sorobanTransactionData = sim.transactionData;
     tx.addResourceFee(sim.minResourceFee ?? 0);

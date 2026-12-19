@@ -106,12 +106,8 @@ class _SendPageState extends State<SendPage> {
     if (b == null) return null;
     if (_asset == 'USDC') return b.usdc == null ? null : toStroops(b.usdc!);
     if (_asset == 'TINP') return b.tinp == null ? null : toStroops(b.tinp!);
-    final keep = toStroops(gKeep);
-    final have = toStroops(b.xlm);
-    return have > keep ? have - keep : BigInt.zero;
+    return toStroops(b.spendableXlm);
   }
-
-  static const gKeep = '3';
 
   Future<void> _paste() async {
     final d = await Clipboard.getData(Clipboard.kTextPlain);
@@ -134,7 +130,7 @@ class _SendPageState extends State<SendPage> {
     final a = _available;
     if (a == null) return;
     var v = a;
-    if (_symbol == 'XLM') {
+    if (_symbol == 'XLM' && _from == 'c') {
       final fee = BigInt.from(100000); // leave 0.01 XLM for the network fee
       v = a > fee ? a - fee : BigInt.zero;
     }
@@ -395,7 +391,7 @@ Future<bool> ensureInG(BuildContext context, L10n l, GAccount g, TopUp? topUp, S
   final have = switch (code) {
     'USDC' => toStroops(b.usdc ?? '0'),
     'TINP' => toStroops(b.tinp ?? '0'),
-    _ => toStroops(b.xlm) - toStroops('3'), // 3 XLM stays to keep G open
+    _ => toStroops(b.spendableXlm), // what is free after Stellar's reserve
   };
   final want = toStroops(need);
   if (have >= want || topUp == null) return true;

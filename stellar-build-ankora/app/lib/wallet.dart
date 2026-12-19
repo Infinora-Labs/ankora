@@ -222,6 +222,7 @@ class AnkoraWallet {
         } else if (first is OZTransactionResult) {
           if (!first.success) {
             if ((first.error ?? '').contains('#3002')) throw WalletError('err_needs_repair', first.error);
+        if ((first.error ?? '').contains('Error(Contract, #10)')) throw WalletError('err_balance_low', first.error);
             throw WalletError('err_send', first.error);
           }
           hash = first.hash;
@@ -480,6 +481,7 @@ class AnkoraWallet {
       throw WalletError('err_passkey', e.message);
     } on SmartAccountException catch (e) {
       if (e.message.contains('#3002')) throw WalletError('err_needs_repair', e.message);
+      if (e.message.contains('Error(Contract, #10)')) throw WalletError('err_balance_low', e.message);
       throw WalletError('err_network', e.message);
     } catch (e) {
       throw WalletError('err_network', e.toString());

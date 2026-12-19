@@ -109,6 +109,13 @@ void main() {
       final pos2 = await pops.position(a.accountId, await pops.load(Assets.tinp));
       print('POOL after withdraw: ${pos2.shares} shares');
       expect(pos2.shares, 0);
+
+      // "Move to smart wallet": send ALL spendable XLM (after Stellar's reserve) G → C
+      final gb = await ops.balances(a.accountId);
+      print('RESERVE: balance ${gb.xlm}, locked ${gb.reserve}, spendable ${gb.spendableXlm}');
+      await ops.sendXlm(key: device, from: a.accountId, to: AnkoraConfig.webauthnVerifier, amount: gb.spendableXlm);
+      final left = await ops.balances(a.accountId);
+      print('MOVE ALL OK: left ${left.xlm} XLM (reserve ${left.reserve})');
     }
   });
 
