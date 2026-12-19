@@ -3,7 +3,7 @@
 name: ankora
 description: Ankora — passkey smart wallet on Stellar (testnet). Non-custodial; no seed phrase.
 publish_to: none
-version: 0.7.0+12
+version: 0.8.0+13
 
 environment:
   sdk: ">=3.8.0 <4.0.0"
@@ -25,6 +25,9 @@ dependencies:
   url_launcher: ^6.3.1
   # v0.4: live market price (already used inside the Stellar SDK).
   http: ^1.5.0
+  # v0.8: in-app DApp browser, open like Chrome (downloads, uploads, camera/mic, fullscreen)
+  flutter_inappwebview: ^6.1.5
+  permission_handler: ^12.0.1
 
 dev_dependencies:
   flutter_test:

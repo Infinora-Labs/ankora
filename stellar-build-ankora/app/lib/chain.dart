@@ -79,27 +79,50 @@ class ChainReader {
 // testnet coins themselves are worth nothing.
 // ---------------------------------------------------------------------------
 
+/// Currencies the user can pick for showing values (code → symbol).
+const currencies = <String, String>{
+  'INR': '₹', 'USD': '\$', 'USDT': '₮', 'EUR': '€', 'JPY': '¥', 'GBP': '£', 'CNY': 'CN¥',
+  'AED': 'د.إ', 'SAR': '﷼', 'SGD': 'S\$', 'AUD': 'A\$', 'CAD': 'C\$', 'RUB': '₽', 'KRW': '₩',
+};
+
 class Prices {
-  Prices(this.xlmInr, this.xlmUsd, this.usdcInr, {this.xlmChange = 0, this.usdcChange = 0});
-  final double xlmInr;
-  final double xlmUsd;
-  final double usdcInr;
-  final double xlmChange; // 24 h %, in INR
-  final double usdcChange;
+  Prices(this.xlm, this.usdc, this.xlmCh, this.usdcCh);
+
+  /// price of 1 XLM / 1 USDC in each currency (lower-case keys: inr, usd, …)
+  final Map<String, double> xlm;
+  final Map<String, double> usdc;
+  final Map<String, double> xlmCh; // 24 h %
+  final Map<String, double> usdcCh;
+
+  static String _k(String code) => code == 'USDT' ? 'usd' : code.toLowerCase(); // USDT ≈ USD
+
+  double xlmIn(String code) => xlm[_k(code)] ?? 0;
+  double usdcIn(String code) => usdc[_k(code)] ?? 0;
+  double xlmChange(String code) => xlmCh[_k(code)] ?? 0;
+  double usdcChange(String code) => usdcCh[_k(code)] ?? 0;
+
+  // older call sites
+  double get xlmInr => xlmIn('INR');
+  double get xlmUsd => xlmIn('USD');
+  double get usdcInr => usdcIn('INR');
 
   static Future<Prices?> fetch({http.Client? client}) async {
     final c = client ?? http.Client();
+    final vs = currencies.keys.where((k) => k != 'USDT').map((k) => k.toLowerCase()).join(',');
     try {
       final r = await c
-          .get(Uri.parse('https://api.coingecko.com/api/v3/simple/price?ids=stellar,usd-coin&vs_currencies=inr,usd&include_24hr_change=true'))
+          .get(Uri.parse('https://api.coingecko.com/api/v3/simple/price?ids=stellar,usd-coin&vs_currencies=$vs&include_24hr_change=true'))
           .timeout(const Duration(seconds: 8));
       if (r.statusCode != 200) return null;
       final j = jsonDecode(r.body) as Map<String, dynamic>;
+      Map<String, double> pick(Map<String, dynamic> m, bool change) => {
+            for (final e in m.entries)
+              if (e.key.endsWith('_24h_change') == change)
+                (change ? e.key.replaceAll('_24h_change', '') : e.key): (e.value as num).toDouble(),
+          };
       final x = j['stellar'] as Map<String, dynamic>;
       final u = j['usd-coin'] as Map<String, dynamic>;
-      double ch(Map<String, dynamic> m) => ((m['inr_24h_change'] as num?) ?? 0).toDouble();
-      return Prices((x['inr'] as num).toDouble(), (x['usd'] as num).toDouble(), (u['inr'] as num).toDouble(),
-          xlmChange: ch(x), usdcChange: ch(u));
+      return Prices(pick(x, false), pick(u, false), pick(x, true), pick(u, true));
     } catch (_) {
       return null;
     } finally {

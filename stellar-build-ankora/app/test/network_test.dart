@@ -146,6 +146,6 @@ void main() {
     expect(info.decimals, 7);
 
     final p = await Prices.fetch();
-    print('PRICES: ${p == null ? 'unavailable' : 'XLM ₹${p.xlmInr} \$${p.xlmUsd}, USDC ₹${p.usdcInr}'}');
+    print('PRICES: ${p == null ? 'unavailable' : 'XLM ₹${p.xlmInr} USD ${p.xlmUsd} EUR ${p.xlmIn('EUR')} JPY ${p.xlmIn('JPY')} 24h ${p.xlmChange('INR')}%, USDC ₹${p.usdcInr}'}');
   });
 }

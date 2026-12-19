@@ -13,6 +13,7 @@ import 'g_account.dart';
 import 'i18n.dart';
 import 'pages.dart';
 import 'pools.dart';
+import 'browser_page.dart';
 import 'pool_page.dart';
 import 'recovery_ui.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -82,6 +83,7 @@ class _WalletHomeState extends State<WalletHome> {
   bool _refreshing = false;
   int _tab = 0; // bottom bar: wallet · market · swap · discover · me
   bool _hide = false; // 👁 hide amounts
+  String _cur = 'INR'; // shown currency
   String _assetTab = 'coins'; // coins · defi · perms
   final Map<String, MyPosition> _pos = {}; // pool positions of G
   static const _store = FlutterSecureStorage();
@@ -103,6 +105,7 @@ class _WalletHomeState extends State<WalletHome> {
 
   Future<void> _start() async {
     await Future.wait([_reg.load(), _notifs.load()]);
+    _cur = await _store.read(key: 'ankora_currency') ?? 'INR';
     var ok = await _w.restore();
     if (ok) {
       final c = _w.address!;
@@ -524,10 +527,34 @@ class _WalletHomeState extends State<WalletHome> {
   double get _totalInr {
     final p = _prices;
     if (p == null) return 0;
-    return _xlmTotal * p.xlmInr + _usdcTotal * p.usdcInr;
+    return _xlmTotal * p.xlmIn(_cur) + _usdcTotal * p.usdcIn(_cur);
   }
 
-  String _money(double v) => _hide ? '••••' : '₹${v.toStringAsFixed(2)}';
+  String get _sym => currencies[_cur] ?? '';
+  String _fmt(double v) => v >= 1000 ? v.toStringAsFixed(0) : v.toStringAsFixed(v < 1 ? 4 : 2);
+  String _money(double v) => _hide ? '••••' : '$_sym${_fmt(v)}';
+
+  Future<void> _pickCurrency() async {
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(shrinkWrap: true, children: [
+          Padding(padding: const EdgeInsets.all(14), child: Text(l.t('currency'), style: Theme.of(ctx).textTheme.titleMedium)),
+          for (final e in currencies.entries)
+            ListTile(
+              leading: SizedBox(width: 40, child: Text(e.value, style: const TextStyle(fontSize: 18))),
+              title: Text(e.key),
+              trailing: e.key == _cur ? const Icon(Icons.check_circle, color: okGreen) : null,
+              onTap: () => Navigator.pop(ctx, e.key),
+            ),
+        ]),
+      ),
+    );
+    if (v == null) return;
+    setState(() => _cur = v);
+    await _store.write(key: 'ankora_currency', value: v);
+  }
   String _amt(double v) => _hide ? '••••' : (v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(v < 1 ? 7 : 4));
 
   // ----------------------------------------------------------------- wallet tab
@@ -582,7 +609,7 @@ class _WalletHomeState extends State<WalletHome> {
 
   Widget _walletCard() {
     final p = _prices;
-    final ch = p?.xlmChange ?? 0;
+    final ch = p?.xlmChange(_cur) ?? 0;
     final addr = _w.address ?? '';
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 14, 10, 16),
@@ -606,11 +633,20 @@ class _WalletHomeState extends State<WalletHome> {
           ),
         ]),
         Row(children: [
-          Text(p == null ? '₹ …' : _money(_totalInr), style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w700, color: Colors.white)),
+          Flexible(
+            child: Text(p == null ? '$_sym …' : _money(_totalInr),
+                style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w700, color: Colors.white), overflow: TextOverflow.ellipsis),
+          ),
           IconButton(
             tooltip: l.t('hide'),
             icon: Icon(_hide ? Icons.visibility_off : Icons.visibility, color: Colors.white),
             onPressed: () => setState(() => _hide = !_hide),
+          ),
+          const Spacer(),
+          TextButton(
+            onPressed: _pickCurrency,
+            style: TextButton.styleFrom(foregroundColor: Colors.white),
+            child: Text('$_sym $_cur ▾'),
           ),
         ]),
         if (p != null)
@@ -641,7 +677,7 @@ class _WalletHomeState extends State<WalletHome> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(code, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
               Text(
-                priceInr == null ? l.t('no_price') : '₹${priceInr.toStringAsFixed(2)}${change == null ? '' : '  ${change >= 0 ? '+' : ''}${change.toStringAsFixed(2)}%'}',
+                priceInr == null ? l.t('no_price') : '$_sym${_fmt(priceInr)}${change == null ? '' : '  ${change >= 0 ? '+' : ''}${change.toStringAsFixed(2)}%'}',
                 style: TextStyle(fontSize: 13, color: change == null ? Colors.white54 : (change >= 0 ? okGreen : sentRed)),
               ),
             ]),
@@ -660,8 +696,8 @@ class _WalletHomeState extends State<WalletHome> {
   List<Widget> _coinRows() {
     final p = _prices;
     final rows = <({String code, double amount, double? price, double? change, Color? badge})>[
-      (code: 'XLM', amount: _xlmTotal, price: p?.xlmInr, change: p?.xlmChange, badge: const Color(0xFF2B2B2B)),
-      (code: 'USDC', amount: _usdcTotal, price: p?.usdcInr, change: p?.usdcChange, badge: const Color(0xFF2775CA)),
+      (code: 'XLM', amount: _xlmTotal, price: p?.xlmIn(_cur), change: p?.xlmChange(_cur), badge: const Color(0xFF2B2B2B)),
+      (code: 'USDC', amount: _usdcTotal, price: p?.usdcIn(_cur), change: p?.usdcChange(_cur), badge: const Color(0xFF2775CA)),
       (code: 'TINP', amount: _tinpTotal, price: null, change: null, badge: const Color(0xFF8A6A1F)),
       for (final t in _tokens.where((t) => t.contract != _usdcC && t.contract != _tinpC))
         (code: t.symbol, amount: _units(_tokenBal[t.contract], t.decimals), price: null, change: null, badge: null),
@@ -786,8 +822,8 @@ class _WalletHomeState extends State<WalletHome> {
         ? _units(_balance)
         : _units(_tokenBal[code == 'USDC' ? _usdcC : (code == 'TINP' ? _tinpC : _tokens.firstWhere((t) => t.symbol == code).contract)]);
     final gAmt = switch (code) { 'XLM' => _d(_gBal?.xlm), 'USDC' => _d(_gBal?.usdc), 'TINP' => _d(_gBal?.tinp), _ => 0.0 };
-    final price = switch (code) { 'XLM' => p?.xlmInr, 'USDC' => p?.usdcInr, _ => null };
-    final change = switch (code) { 'XLM' => p?.xlmChange, 'USDC' => p?.usdcChange, _ => null };
+    final price = switch (code) { 'XLM' => p?.xlmIn(_cur), 'USDC' => p?.usdcIn(_cur), _ => null };
+    final change = switch (code) { 'XLM' => p?.xlmChange(_cur), 'USDC' => p?.usdcChange(_cur), _ => null };
     final t = Theme.of(context).textTheme;
     showModalBottomSheet<void>(
       context: context,
@@ -798,7 +834,7 @@ class _WalletHomeState extends State<WalletHome> {
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(code, style: t.headlineSmall),
             if (price != null)
-              Text('₹${price.toStringAsFixed(2)}  ${change == null ? '' : '${change >= 0 ? '+' : ''}${change.toStringAsFixed(2)}% (24h)'}',
+              Text('$_sym${_fmt(price)}  ${change == null ? '' : '${change >= 0 ? '+' : ''}${change.toStringAsFixed(2)}% (24h)'}',
                   style: TextStyle(color: (change ?? 0) >= 0 ? okGreen : sentRed)),
             const SizedBox(height: 12),
             Text('${l.t('total')}: ${_amt(cAmt + gAmt)} $code${price == null ? '' : '  ·  ${_money((cAmt + gAmt) * price)}'}', style: t.titleMedium),
@@ -855,9 +891,9 @@ class _WalletHomeState extends State<WalletHome> {
         const SizedBox(height: 8),
         if (p == null) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
         if (p != null) ...[
-          _coinRow(code: 'XLM', amount: 0, priceInr: p.xlmInr, change: p.xlmChange, badge: const Color(0xFF2B2B2B), onTap: () => _openAsset('XLM')),
-          _coinRow(code: 'USDC', amount: 0, priceInr: p.usdcInr, change: p.usdcChange, badge: const Color(0xFF2775CA), onTap: () => _openAsset('USDC')),
-          Text('XLM \$${p.xlmUsd.toStringAsFixed(4)}', style: const TextStyle(color: Colors.white54)),
+          Align(alignment: Alignment.centerRight, child: TextButton(onPressed: _pickCurrency, child: Text('$_sym $_cur ▾'))),
+          _coinRow(code: 'XLM', amount: 0, priceInr: p.xlmIn(_cur), change: p.xlmChange(_cur), badge: const Color(0xFF2B2B2B), onTap: () => _openAsset('XLM')),
+          _coinRow(code: 'USDC', amount: 0, priceInr: p.usdcIn(_cur), change: p.usdcChange(_cur), badge: const Color(0xFF2775CA), onTap: () => _openAsset('USDC')),
         ],
         if (AnkoraConfig.isTestnet) ...[
           const Divider(height: 28),
@@ -875,9 +911,46 @@ class _WalletHomeState extends State<WalletHome> {
     (name: 'Proof of Mind', hi: 'दिमाग़ी पहेलियाँ', url: 'https://pom.infinoraworld.com', icon: Icons.psychology),
   ];
 
+  final _urlCtl = TextEditingController();
+
+  Future<void> _openBrowser(String url, {String? title, bool known = true}) async {
+    var u = url.trim();
+    if (u.isEmpty) return;
+    if (!u.contains('://')) u = u.contains('.') && !u.contains(' ') ? 'https://$u' : 'https://duckduckgo.com/?q=${Uri.encodeComponent(u)}';
+    if (!known) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(Uri.tryParse(u)?.host ?? u),
+          content: Text(l.t('unknown_site')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l.t('cancel'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l.t('open_link'))),
+          ],
+        ),
+      );
+      if (go != true || !mounted) return;
+    }
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => BrowserPage(l: l, url: u, title: title)));
+  }
+
   Widget _discoverTab() {
     return ListView(padding: const EdgeInsets.all(14), children: [
       Text(l.t('nav_discover'), style: Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height: 8),
+      TextField(
+        controller: _urlCtl,
+        keyboardType: TextInputType.url,
+        textInputAction: TextInputAction.go,
+        decoration: InputDecoration(
+          hintText: l.t('url_hint'),
+          prefixIcon: const Icon(Icons.search),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+          isDense: true,
+        ),
+        onSubmitted: (v) => _openBrowser(v, known: false),
+      ),
+      const SizedBox(height: 10),
       Text(l.t('discover_note'), style: Theme.of(context).textTheme.bodySmall),
       const SizedBox(height: 8),
       for (final a in _apps)
@@ -887,20 +960,7 @@ class _WalletHomeState extends State<WalletHome> {
             title: Text(a.name),
             subtitle: Text(a.hi),
             trailing: const Icon(Icons.open_in_new),
-            onTap: () async {
-              final go = await showDialog<bool>(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: Text(a.name),
-                  content: Text('${l.t('leaving')}\n${a.url}'),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l.t('cancel'))),
-                    FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l.t('open_link'))),
-                  ],
-                ),
-              );
-              if (go == true && mounted) await openUrl(context, a.url);
-            },
+            onTap: () => _openBrowser(a.url, title: a.name),
           ),
         ),
     ]);
@@ -929,6 +989,12 @@ class _WalletHomeState extends State<WalletHome> {
         leading: const Icon(Icons.translate),
         title: Text(l.t('language')),
         trailing: TextButton(onPressed: widget.onLang, child: Text(l.t('lang'))),
+      ),
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.currency_exchange),
+        title: Text(l.t('currency')),
+        trailing: TextButton(onPressed: _pickCurrency, child: Text('$_sym $_cur')),
       ),
       const Divider(height: 24),
       ..._security(),
