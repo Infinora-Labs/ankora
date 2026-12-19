@@ -66,6 +66,13 @@ jobs:
         timeout-minutes: 8
         run: flutter test --tags network --reporter expanded
 
+      - name: Patch old plugin ProGuard setting for AGP 9
+        # some plugins still ask for proguard-android.txt, which AGP 9 refuses
+        run: |
+          grep -rl "proguard-android.txt" "$PUB_CACHE" "$HOME/.pub-cache" 2>/dev/null | grep -E "/android/.*\.gradle(\.kts)?$" | while read -r f; do
+            sed -i "s/proguard-android.txt/proguard-android-optimize.txt/g" "$f"; echo "patched $f"
+          done || true
+
       - name: Release key (only if the secrets exist)
         env:
           SEED: ${{ secrets.ANKORA_SIGNING_SEED }}
